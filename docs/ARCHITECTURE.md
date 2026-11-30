@@ -1,184 +1,109 @@
-# AutoClip architecture
+﻿# AutoClip architecture
 
-A single Python process serving a REST API and a compiled React bundle on one
-port, with a pipeline that turns long video into short clips.
+This guide explains what AutoClip is made of and what happens when you create a clip. You do not need to understand the code to use the app. For installation and your first clip, start with the [README](../README.md); for campaign-specific details, see [Campaigns](CAMPAIGNS.md).
 
-```
-                     ┌──────────────────────────────────────┐
-  browser  ◀────────▶│ FastAPI (backend/autoclip/app.py)   │
-                     │  · /api/*        REST + SSE          │
-                     │  · /*            built React bundle  │
-                     └───────────────┬──────────────────────┘
-                                     │
-                     ┌───────────────▼──────────────────────┐
-                     │ JobQueue — one video at a time, FIFO │
-                     └───────────────┬──────────────────────┘
-                                     │
-   ┌─────────────────────────────────▼─────────────────────────────────┐
-   │ PipelineRunner                                                    │
-   │                                                                   │
-   │  prepare → transcribe → highlights → reframe → captions → export  │
-   │                                                                   │
-   │  each stage writes artifacts to work/{job_id}/                    │
-   └───────────────────────────────────────────────────────────────────┘
-                                     │
-                     ┌───────────────▼──────────────────────┐
-                     │ SQLite (~/.autoclip/autoclip.db)   │
-                     └──────────────────────────────────────┘
+## The big picture
+
+AutoClip runs on your computer. You interact with a page in your browser, while a local Python application does the processing and saves your work. The browser and the Python application communicate through an **API**: a set of requests such as “create a job” or “save this campaign.”
+
+```text
+Your browser (pages and controls)
+              |
+              v
+Local AutoClip server (API, settings and job queue)
+              |
+              v
+Video processing pipeline ---> AI provider for highlight suggestions
+              |
+              v
+Local files + database ---> review, edit and export in the browser
 ```
 
-## Why one process
+A **job** is one run of the processing pipeline for a source video or audio file. AutoClip queues jobs and processes them one at a time, keeping the browser responsive while resource-intensive work runs in a worker thread. This limits competition for memory and GPU resources. The app normally serves both the interface and API from one local server; it does not need a separate frontend server for everyday use.
 
-AutoClip is a local tool used by one person at a time. A queue broker, a worker
-fleet, and a separate frontend server would each add an install step and a
-failure mode in exchange for concurrency nobody needs. The whole thing is
-`pip install autoclip && autoclip serve`.
+## What happens to a video?
 
-The same reasoning drives the FIFO queue: transcription, face detection, and
-encoding each want the entire GPU. Running two jobs at once on a 6 GB card makes
-both slower than running them in sequence.
+1. **Ingest:** You upload a file or provide a YouTube link. AutoClip stores the source locally and reads information such as its duration.
+2. **Prepare:** FFmpeg prepares the media, including audio and thumbnails, for later steps.
+3. **Transcribe:** Faster Whisper converts speech to text and records timing for individual words. Optional speaker diarization can identify who spoke when; it has additional installation and model requirements.
+4. **Find highlights:** The selected language model reads transcript sections and suggests promising moments. A campaign, if selected, supplies additional guidance. AutoClip checks, adjusts, removes overlaps, and ranks candidates.
+5. **Reframe:** AutoClip analyzes shots and faces to decide how to fit a wide video into a different shape, such as a vertical phone screen. Speaker information can help when available.
+6. **Review and edit:** You inspect candidates, adjust clip boundaries and captions, choose a style and aspect ratio, and optionally configure a facecam + gameplay layout. Campaign clips include review information.
+7. **Export:** FFmpeg renders the selected clip, applies the layout and captions, and produces a downloadable video. Review the final file before publishing.
 
-## Layout
+These are logical steps, not all separate buttons. Processing quality depends on the source, model and settings. The model suggests clips from transcript text; it cannot see or verify everything happening in the video.
 
-```
-backend/autoclip/
-├── app.py            FastAPI application and static serving
-├── cli.py            Typer CLI — doctor, clip, serve, config
-├── paths.py          artifact layout under AUTOCLIP_HOME
-├── config.py         settings + OS-keyring secrets
-├── system.py         environment probing (ffmpeg, GPU, deps)
-├── models.py         ML model bundle download and cache
-├── api/              REST routers and wire schemas
-├── db/               SQLite schema, migrations, row models, CRUD
-├── jobs/             queue and SSE broker
-├── providers/        LLM adapters behind one Protocol
-├── prompts/          versioned prompt text
-├── assets/fonts/     bundled OFL caption fonts
-└── pipeline/
-    ├── ffmpeg.py     probing, running, filtergraph escaping
-    ├── transcript.py the shared word-level model
-    ├── ingest.py     yt-dlp and file upload
-    ├── prepare.py    audio extraction, thumbnails, silence map
-    ├── transcribe.py faster-whisper + WhisperX diarization
-    ├── boundaries.py sentence snap, duration clamp, silence alignment
-    ├── highlights.py windowing, dedupe, ranking
-    ├── captions.py   ASS generation and the four presets
-    ├── export.py     the render
-    ├── runner.py     stage orchestration and resume
-    └── reframe/      scenes, faces, tracker, speaker, smoothing, croppath
-```
+## Features and how they fit together
 
-## Load-bearing decisions
+### Campaigns and categories
 
-### Word indices, not seconds
+A **campaign** is a reusable set of preferences and review information for a particular kind of clip. For example, a gaming campaign might favor funny reactions or discoveries, while an education campaign might favor clear explanations. On **Campaigns**, you can create, edit, duplicate or archive a profile. On **New**, select an active campaign before submitting a source, or use generic highlights without one.
 
-Highlight detection returns `start_word_index` / `end_word_index`. Timing is
-then looked up from measured word timestamps.
+The campaign form starts with a few fields. Selecting a category can suggest an editable objective; custom text is preserved. Additional fields are under **More options**. Category guidance also exists in the backend, so the category influences selection even when an objective is blank. The supplied Foltyn GTA 6 profile is an example, not a requirement.
 
-Language models are unreliable at arithmetic and completely reliable at copying
-a number they can see. Asking for seconds produces clips that start in the wrong
-place; asking for an index the model is reading off the page does not.
+When a job is created, AutoClip saves a **snapshot** (a copy at that moment) of its campaign. Later edits to the campaign do not change that job or its retries. For duration and clip count, explicit job options take precedence over campaign defaults, followed by global settings. Campaign duration limits take precedence over preferred durations; a preference can supply a default where a limit is absent.
 
-### Stages are resumable because artifacts are files
+Selection preferences guide the model. Publishing requirements and restrictions are presented for human review and are not automatically verified. The model only sees transcript text, so it cannot establish source eligibility, visual content, logos, copyright, or engagement. Campaign clips are flagged for visual review. Changing a trim, caption, style or ratio resets the recorded review status. See [Campaigns](CAMPAIGNS.md) for the full behavior and limitations.
 
-Every stage writes its output to `work/{job_id}/`. A retry checks what exists and
-starts at the first missing artifact. When transcription took eleven minutes and
-the LLM call then hit a rate limit, that difference matters.
+### AI providers
 
-### Crop paths never interpolate across a cut
+The **transcription model** turns speech into timed text. A separate **language model** suggests highlights from that text. AutoClip supports Ollama locally, as well as Anthropic, OpenAI, Gemini and OpenAI-compatible endpoints. Configure the active provider and model in Settings; the [README](../README.md#choose-an-ai-provider) explains how.
 
-The reframe stage detects shots first and computes a crop path per shot. Panning
-through an edit is the single most obvious sign of an auto-reframed video.
+Ollama can perform highlight selection on your machine once its model is downloaded. With a cloud provider, transcript text and relevant selection guidance are sent to that provider; the source video and audio are not sent to it for highlight selection. Cloud usage may cost money. A small model can miss good moments or return invalid suggestions, so review remains important.
 
-### Per-shot segments, concatenated in one filtergraph
+Provider adapters give the rest of the app a common way to request and validate suggestions. Campaign requests to Ollama use a structured JSON schema; generic requests use JSON mode. Invalid responses can be retried with validation feedback. If some transcript windows fail but others produce candidates, the job records a warning about incomplete coverage; a successful analysis with no candidates can finish without clips.
 
-ffmpeg filtergraphs cannot change frame size mid-stream, so a clip containing
-both a wide two-shot and a tight single can't use one crop. Each shot is trimmed,
-cropped independently, scaled to a common output size, and concatenated — all in
-a single pass.
+### Framing and facecam + gameplay
 
-Panning within a segment is a piecewise-linear expression over `t` rather than a
-`sendcmd` script: it stays in one filtergraph, survives seeking, and can be read
-in a log when a render looks wrong.
+The standard layout analyzes individual shots and calculates crop positions to keep relevant content in frame. A **crop** is the part of the original picture retained for the output. Shot boundaries are handled separately so the crop does not pan across an edit.
 
-### Filtergraph paths use bare relative names
+For gameplay with a facecam, the review screen also offers **Facecam + gameplay**. You draw one region around the facecam and one around the gameplay, adjust the facecam panel height, and save the layout. The 9:16 preview and export use those regions throughout the clip. This layout is manual and static: it does not follow a moving or disappearing facecam. An embedded facecam may also appear in the gameplay region, and content hidden behind an overlay cannot be recovered. Captions are drawn over the composed video, so check the exported result. **Use standard layout** returns to automatic framing.
 
-Filter option values pass through two unescaping rounds, so a Windows drive
-letter needs `C\\:`, not `C\:`. Quoting interacts badly with apostrophes.
+### Captions, review and export
 
-Rather than out-escaping this, renders run with ffmpeg's working directory set to
-the render workspace and reference `captions.ass` and `fonts` by bare name.
-Nothing needs escaping because nothing has a special character in it. Input and
-output paths stay absolute — they are ordinary argv arguments, not filtergraph
-values.
+The timed transcript provides the words and timing for captions. AutoClip supports four presets: bold pop, karaoke fill, clean lower and boxed. You can edit captions and choose a style in review. FFmpeg burns captions into the exported video using libass and bundled fonts. The preview helps with editing, but the rendered file is the final result to check.
 
-### Probe capabilities, don't assume them
+## Where your data lives
 
-Two checks look redundant and are not:
+By default, AutoClip stores its data in `.autoclip` inside your user home directory. On Windows this is typically `C:\Users\YourName\.autoclip`; on macOS and Linux it is typically `~/.autoclip`. The `AUTOCLIP_HOME` environment variable can change the location. Older installations may continue using a pre-rename `.clipforge` directory if no new directory exists.
 
-- `nvidia-smi` seeing a GPU does not mean CTranslate2 can use it. Missing cuDNN
-  is common, and the failure appears at first transcribe.
-- `h264_nvenc` appearing in `ffmpeg -encoders` does not mean it encodes. A build
-  can require a newer NVENC API than the installed driver provides, and that
-  also only surfaces mid-render.
+| Item | Purpose |
+| --- | --- |
+| `media/` | Uploaded or downloaded source media. |
+| `work/<job_id>/` | Intermediate files for each job, such as audio, transcript and crop data. |
+| `exports/` | Finished rendered clips. |
+| `autoclip.db` | A local SQLite database containing records of sources, jobs, clips, campaigns and edits. |
+| `config.json` | App settings. API keys use the operating system keyring when available; AutoClip warns if it falls back to local file storage. |
 
-Both are probed functionally, and `autoclip doctor` reports what it actually
-tried.
+Intermediate files allow a retry to reuse completed work where possible instead of repeating every stage. They can also take up disk space. Avoid deleting files while a job is running or when you still need its saved results.
 
-### Compute type follows the hardware
+## Repository map
 
-Pre-Volta CUDA devices have no fp16 tensor cores, so `float16` inference is no
-faster than `int8_float16` and often slower. `system.py` picks by compute
-capability rather than assuming "GPU means float16".
+A **frontend** is the part shown in your browser; the **backend** handles data and processing. The main parts of this repository are:
 
-## Data model
+| Location | What it does |
+| --- | --- |
+| [frontend/src/pages/](../frontend/src/pages/) | Screens for creating jobs, campaigns, progress, review and settings. |
+| [frontend/src/components/](../frontend/src/components/) | Reusable controls, including caption editing, playback, trimming and split-layout editing. |
+| [backend/autoclip/app.py](../backend/autoclip/app.py) | Starts the local web application and serves the built interface. |
+| [backend/autoclip/api/](../backend/autoclip/api/) | Handles requests between the browser and backend. |
+| [backend/autoclip/cli.py](../backend/autoclip/cli.py) | Commands such as `serve`, `doctor` and `clip`. |
+| [backend/autoclip/campaigns.py](../backend/autoclip/campaigns.py) | Campaign fields, category guidance and validation. |
+| [backend/autoclip/jobs/](../backend/autoclip/jobs/) | Job queue and progress events sent to the browser. |
+| [backend/autoclip/pipeline/](../backend/autoclip/pipeline/) | Media preparation, transcription, highlight selection, framing, captions and export. |
+| [backend/autoclip/providers/](../backend/autoclip/providers/) | Connections to local and cloud language models. |
+| [backend/autoclip/db/](../backend/autoclip/db/) | Database tables, migrations and stored records. |
+| [backend/autoclip/config.py](../backend/autoclip/config.py), [paths.py](../backend/autoclip/paths.py), [system.py](../backend/autoclip/system.py) | Settings and secrets, data locations, and system capability checks. |
+| [tests/](../tests/) | Automated checks for individual components and larger workflows. |
 
-Six tables (`db/schema.py`), migrated by SQLite's `user_version` pragma. Each
-migration is append-only: once a user's database is at v3, editing migration 2
-silently diverges their schema from a fresh install's.
+## Technical notes for contributors
 
-| table        | holds                                              |
-| ------------ | -------------------------------------------------- |
-| `sources`    | ingested media and probed metadata                 |
-| `jobs`       | pipeline runs, status, progress, settings snapshot |
-| `transcripts`| pointer to the transcript JSON, model, diarization  |
-| `clips`      | detected clips with boundaries and scores           |
-| `clip_edits` | user caption edits, style, ratio                    |
-| `exports`    | rendered files                                      |
+The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports` and `campaigns`. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
 
-## Provider abstraction
+Highlight suggestions refer to **word indices** rather than asking the model to calculate timestamps. The app looks up the measured timing and validates the returned indices. This reduces timing errors but does not make model output infallible. Campaign selection text is treated as untrusted input and is subject to independent validation and a length limit; these safeguards cannot guarantee resistance to every misleading prompt.
 
-`providers/base.py` defines one Protocol. Four adapters implement it; the
-OpenAI-compatible one is the widest, because a configurable `base_url` also
-covers OpenRouter, Groq, DeepSeek, Together, and any local server.
+FFmpeg renders shot segments at a common output size and joins them in a filtergraph. Filtergraph assets use simple relative names from the render workspace to avoid platform-specific escaping problems. The system probes whether CTranslate2 can actually use CUDA and whether FFmpeg can actually use NVENC; detecting a GPU or listing an encoder alone is not enough. `autoclip doctor` reports the results and suggested fixes.
 
-The retry-with-feedback loop lives in the base class: a schema violation is
-retried once with the validation error appended to the prompt. Small local
-models fail the contract often enough that this converts most failures into
-successes, and it costs nothing when the first response is already valid.
+The server sends job progress to the browser using server-sent events (SSE). The pipeline runs in a worker thread, so the event broker passes updates safely to the server's event loop. Provider responses are validated before use, and pipeline artifacts support retries where possible.
 
-## Concurrency
-
-The pipeline is blocking work (ffmpeg, Whisper, MediaPipe) with one async stage.
-It runs in a worker thread with its own event loop, so the web server stays
-responsive during a job.
-
-That thread boundary is why the SSE broker marshals every publish through
-`call_soon_threadsafe` — calling `put_nowait` on the loop's queues from a worker
-thread would corrupt them.
-
-SQLite uses WAL so the pipeline can commit progress while the UI reads.
-Connections are per-thread, because `sqlite3` objects cannot be shared.
-
-## Testing
-
-- **Unit** — boundary refinement, ASS generation, crop-path expressions,
-  provider JSON handling, escaping.
-- **Render** (`-m slow`) — real ffmpeg encodes, asserting on probed output and
-  frame hashes. These catch what unit tests cannot: a filtergraph that parses but
-  produces the wrong thing, a font libass can't resolve, an encoder flag the
-  local build rejects.
-- **API** — the real app with its lifespan running, so migrations, broker
-  binding, and queue startup are covered.
-- **Golden** (`-m golden`) — the §6.4 reframe acceptance bar on a fixed
-  three-video set. A release gate.
+Tests include unit and API checks, real FFmpeg render tests, and golden-set framing checks. The fixed golden-set reframing acceptance bar has not yet been validated; a successful test or render does not guarantee that a clip looks right or that the selected moment is useful. See [Contributing](CONTRIBUTING.md) for developer setup and test commands.
