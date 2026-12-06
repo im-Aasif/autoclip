@@ -295,6 +295,7 @@ export const api = {
 
   listClips: (jobId: string) => request<Clip[]>(`/api/jobs/${jobId}/clips`),
   getClip: (clipId: string) => request<Clip>(`/api/clips/${clipId}`),
+  suggestPost: (clipId: string) => request<{ text: string }>(`/api/clips/${clipId}/post-suggestion`, { method: 'POST' }),
 
   getCropPath: (clipId: string) => request<CropPath>(`/api/clips/${clipId}/crop-path`),
   getClipWords: (clipId: string) => request<Word[]>(`/api/clips/${clipId}/words`),

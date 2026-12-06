@@ -18,6 +18,7 @@ import { ErrorNote } from '../components/ErrorNote'
 import { JobTimings } from '../components/JobTimings'
 import { TrimBar } from '../components/TrimBar'
 import { SplitLayoutEditor } from '../components/SplitLayoutEditor'
+import { AssistedPublish } from '../components/AssistedPublish'
 
 const RATIOS = ['9:16', '1:1', '16:9'] as const
 
@@ -271,6 +272,8 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
       </div>
 
       <JobTimings job={job} />
+
+      <AssistedPublish clips={clips} />
 
       {job.warnings?.map((warning, i) => <p key={i} className="mt-4 border-l-2 border-sodium-600 pl-4 text-sm text-ink-300">{warning}</p>)}
 
