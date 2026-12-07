@@ -434,10 +434,16 @@ class PipelineRunner:
             ]
         )
         selection = self.workspace.root / "selection.json"
-        existing = store.list_clips(self.job.id)
-        if cache.matches(selection, highlight_key) and json.loads(
-            selection.read_text(encoding="utf-8")
-        ) == [clip.id for clip in existing]:
+        provenance, existing = store.get_highlight_selection(self.job.id)
+        reuse = provenance == highlight_key
+        if provenance is None and cache.matches(selection, highlight_key):
+            try:
+                legacy_ids = json.loads(selection.read_text(encoding="utf-8"))
+            except (OSError, ValueError, UnicodeError):
+                legacy_ids = None
+            if legacy_ids == [clip.id for clip in existing]:
+                reuse = store.promote_highlight_fingerprint(self.job.id, highlight_key, legacy_ids)
+        if reuse:
             log.info("Reusing %d existing clips for job %s.", len(existing), self.job.id)
             self._finish_stage(stage)
             return existing
@@ -482,6 +488,7 @@ class PipelineRunner:
             await provider.release()
 
         diagnostics_file = self.workspace.root / "highlights_diagnostics.json"
+        selection_warnings = None
         if diagnostics_file.exists():
             diagnostics = json.loads(diagnostics_file.read_text(encoding="utf-8"))
             failed = sum(item.get("status") == "failed" for item in diagnostics.get("windows", []))
@@ -496,13 +503,13 @@ class PipelineRunner:
                     "No clips passed highlight detection and editorial checks. "
                     "Review the source and detection settings."
                 )
-            store.update_job(self.job.id, warnings=warnings)
+            selection_warnings = warnings
         if self.job.campaign:
             for clip in clips:
                 clip.visual_review_required = True
-        store.replace_clips(self.job.id, clips)
-        selection.write_text(json.dumps([clip.id for clip in clips]), encoding="utf-8")
-        cache.record(selection, highlight_key)
+        store.replace_clips(
+            self.job.id, clips, highlight_fingerprint=highlight_key, warnings=selection_warnings
+        )
         self._finish_stage(stage)
         return clips
 

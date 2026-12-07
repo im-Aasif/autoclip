@@ -100,6 +100,49 @@ def make_request(source: Path, destination: Path, crop_path: CropPath, words, **
     )
 
 
+@pytest.mark.parametrize("ratio", ["9:16", "1:1", "16:9"])
+def test_rotated_metadata_display_dimensions_and_export(source_video, tmp_path, ratio):
+    from autoclip.pipeline.reframe import ReframeConfig, build_crop_path
+
+    rotated = tmp_path / "rotated.mp4"
+    # Stream-copy metadata works on older FFmpeg; newer releases expose the
+    # explicit display-matrix input option instead.
+    help_text = subprocess.run(
+        [ffmpeg.ffmpeg_path(), "-hide_banner", "-h", "full"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    if "-display_rotation" in help_text:
+        args = ["-display_rotation", "90", "-i", str(source_video), "-c", "copy"]
+    else:
+        args = ["-i", str(source_video), "-c", "copy", "-metadata:s:v:0", "rotate=90"]
+    subprocess.run(
+        [ffmpeg.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", *args, str(rotated)],
+        check=True,
+        capture_output=True,
+    )
+    info = ffmpeg.probe(rotated)
+    assert (info.width, info.height) == (SOURCE_H, SOURCE_W)
+    aspect_w, aspect_h = map(int, ratio.split(":"))
+    crop = build_crop_path(
+        rotated,
+        start_s=2,
+        end_s=7,
+        config=ReframeConfig(centre_only=True, aspect_w=aspect_w, aspect_h=aspect_h),
+    )
+    assert (crop.source_width, crop.source_height) == (SOURCE_H, SOURCE_W)
+    destination = tmp_path / "out.mp4"
+    export.export_clip(
+        make_request(rotated, destination, crop, [], ratio=ratio, burn_captions=False),
+        work_dir=tmp_path / "work",
+        settings=ExportSettings(prefer_hardware_encoder=False),
+    )
+    result = ffmpeg.probe(destination)
+    assert (result.width, result.height) == export.ratio_dimensions(ratio)
+    assert result.duration_s == pytest.approx(5, abs=0.35)
+
+
 class TestSingleSegmentRender:
     def test_split_layout_renders_both_source_regions(self, tmp_path) -> None:
         import cv2

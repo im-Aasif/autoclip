@@ -70,6 +70,8 @@ class MediaInfo:
     video_codec: str | None = None
     audio_codec: str | None = None
     title: str | None = None
+    #: ffprobe display-matrix rotation, counter-clockwise in degrees.
+    rotation: int = 0
 
     @property
     def aspect_ratio(self) -> float | None:
@@ -202,12 +204,36 @@ def probe(path: Path) -> MediaInfo:
     if video is not None:
         info.width = _as_int(video.get("width"))
         info.height = _as_int(video.get("height"))
+        info.rotation = _display_rotation(video)
+        if info.rotation in (90, 270):
+            info.width, info.height = info.height, info.width
         info.fps = _parse_fps(video.get("avg_frame_rate") or video.get("r_frame_rate"))
         info.video_codec = video.get("codec_name")
     if audio is not None:
         info.audio_codec = audio.get("codec_name")
 
     return info
+
+
+def _display_rotation(video: dict) -> int:
+    """Return a normalized orthogonal ffprobe rotation, preferring side data."""
+    values = [
+        item.get("rotation")
+        for item in video.get("side_data_list", [])
+        if isinstance(item, dict) and item.get("rotation") is not None
+    ]
+    if not values:
+        values = [(video.get("tags") or {}).get("rotate")]
+    if values[0] is None:
+        return 0
+    try:
+        angle = float(values[0]) % 360
+        rounded = round(angle / 90) * 90
+        if abs(angle - rounded) < 0.01:
+            return rounded % 360
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return 0
 
 
 def _as_int(value: object) -> int | None:

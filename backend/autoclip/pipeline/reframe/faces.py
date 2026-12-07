@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import ffmpeg
 from ..resources import PipelineCancelled
 
 log = logging.getLogger(__name__)
@@ -151,11 +152,16 @@ def _iter_frames(
         raise FaceDetectionUnavailable(f"OpenCV could not open {video}.")
 
     try:
+        info = ffmpeg.probe(video)
+        rotation = info.rotation
+        # Disable backend-specific autorotation and apply the same display
+        # transform as ffmpeg ourselves. If this cannot be guaranteed, avoid
+        # producing face coordinates in an ambiguous coordinate system.
+        if rotation:
+            prop = getattr(cv2, "CAP_PROP_ORIENTATION_AUTO", None)
+            if prop is None or not capture.set(prop, 0) or capture.get(prop) != 0:
+                raise FaceDetectionUnavailable("OpenCV cannot disable automatic orientation.")
         source_fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
-        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        if width <= 0 or height <= 0:
-            raise FaceDetectionUnavailable(f"{video} reports no frame dimensions.")
 
         step = max(1, round(source_fps / sample_fps))
         start_frame = int(start_s * source_fps)
@@ -173,6 +179,18 @@ def _iter_frames(
                 break
 
             if (frame_index - start_frame) % step == 0:
+                if rotation:
+                    rotations = {
+                        90: cv2.ROTATE_90_COUNTERCLOCKWISE,
+                        180: cv2.ROTATE_180,
+                        270: cv2.ROTATE_90_CLOCKWISE,
+                    }
+                    frame = cv2.rotate(frame, rotations[rotation])
+                height, width = frame.shape[:2]
+                if info.width and info.height and (width, height) != (info.width, info.height):
+                    raise FaceDetectionUnavailable(
+                        "Decoded frame dimensions do not match display geometry."
+                    )
                 timestamp = (frame_index / source_fps) - start_s
                 yield timestamp, cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), width, height
 

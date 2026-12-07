@@ -153,12 +153,14 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
   }
 
   const commitTrim = async (start: number, end: number) => {
-    if (!selected || !requireSavedWords()) return
+    if (!selected || !requireSavedWords()) return false
     setSavingWords(true)
     try {
       patchClip(await api.patchClip(selected.id, { start_s: start, end_s: end }))
+      return true
     } catch (err) {
       setError(err as Error)
+      return false
     } finally {
       setSavingWords(false)
     }
@@ -343,6 +345,8 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   </button>
                 )}
                 <TrimBar
+                  key={selected.id}
+                  disabled={wordsDirty || savingWords || exporting.size > 0}
                   words={words}
                   startS={selected.start_s}
                   endS={selected.end_s}

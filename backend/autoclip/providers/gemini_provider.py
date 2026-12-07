@@ -5,16 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from ..config import GEMINI_DEFAULT_MODEL
 from .base import DetectionConfig, LLMProvider, ProviderError, ProviderStatus
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gemini-2.0-flash"
+DEFAULT_MODEL = GEMINI_DEFAULT_MODEL
 
 SUGGESTED_MODELS = [
-    "gemini-2.0-flash",
-    "gemini-2.0-pro",
-    "gemini-1.5-flash",
+    DEFAULT_MODEL,
 ]
 
 
@@ -76,13 +75,42 @@ class GeminiProvider(LLMProvider):
         try:
             client = self._client()
             models = await asyncio.to_thread(lambda: list(client.models.list()))
-            names = sorted(
-                m.name.removeprefix("models/") for m in models if getattr(m, "name", None)
-            )[:50]
+            eligible = []
+            for model in models:
+                name = getattr(model, "name", None)
+                actions = getattr(model, "supported_actions", None)
+                if name and (actions is None or "generateContent" in actions):
+                    eligible.append((name.removeprefix("models/"), actions))
+            names = sorted(name for name, _ in eligible)[:50]
         except Exception as exc:
             return ProviderStatus(name=self.name, available=False, detail=str(exc)[:200])
+        selected = self.model.removeprefix("models/")
+        matches = [actions for name, actions in eligible if name == selected]
+        if not matches:
+            guidance = (
+                f" Select a current model such as {DEFAULT_MODEL} in settings."
+                if selected == "gemini-2.0-flash"
+                else ""
+            )
+            return ProviderStatus(
+                name=self.name,
+                available=False,
+                detail=(
+                    f"Authenticated; configured model {self.model} is unavailable "
+                    f"or does not support generateContent.{guidance}"
+                ),
+                models=names or SUGGESTED_MODELS,
+            )
+        readiness = (
+            "generation capability unverified"
+            if matches[0] is None
+            else "generateContent supported"
+        )
         return ProviderStatus(
-            name=self.name, available=True, detail=self.model, models=names or SUGGESTED_MODELS
+            name=self.name,
+            available=True,
+            detail=f"Authenticated; {self.model}: {readiness}; generation not tested",
+            models=names or SUGGESTED_MODELS,
         )
 
 

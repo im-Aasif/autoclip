@@ -105,6 +105,115 @@ async def test_stale_selection_preserves_reviewed_clips(initialised_db, tmp_path
     assert store.get_clip("kept").status == "kept"
 
 
+async def test_valid_legacy_selection_promotes_without_losing_review(
+    initialised_db, tmp_path, monkeypatch
+):
+    import json
+    from types import SimpleNamespace
+
+    from autoclip.db import connection
+    from autoclip.db.models import ClipEdit, Export
+    from autoclip.pipeline import runner as module
+
+    runner = make_runner(tmp_path)
+    calls = []
+
+    async def detect(*args, **kwargs):
+        calls.append(True)
+        return [Clip(id="legacy", job_id=runner.job.id, start_s=0, end_s=1)]
+
+    async def release():
+        pass
+
+    monkeypatch.setattr(
+        module, "build_provider", lambda *a: SimpleNamespace(name="local", release=release)
+    )
+    monkeypatch.setattr(module.highlights, "detect", detect)
+    await runner._stage_highlights(Transcript(), [])
+    key, clips = store.get_highlight_selection(runner.job.id)
+    assert key and [clip.id for clip in clips] == ["legacy"]
+    store.update_clip("legacy", status="kept")
+    store.upsert_clip_edit(ClipEdit(clip_id="legacy", ratio="1:1"))
+    store.create_export(Export(id="export", clip_id="legacy", path="result.mp4"))
+    selection = runner.workspace.root / "selection.json"
+    selection.write_text(json.dumps(["legacy"]), encoding="utf-8")
+    cache.record(selection, key)
+    with connection() as conn:
+        conn.execute("UPDATE jobs SET highlight_fingerprint = NULL WHERE id = ?", (runner.job.id,))
+
+    fresh = PipelineRunner(store.get_job(runner.job.id), runner.source, settings=runner.settings)
+    reused = await fresh._stage_highlights(Transcript(), [])
+
+    assert calls == [True]
+    assert [(clip.id, clip.status) for clip in reused] == [("legacy", "kept")]
+    assert store.get_highlight_selection(runner.job.id)[0] == key
+    assert store.get_clip_edit("legacy").ratio == "1:1"
+    assert store.get_export("export").path == "result.mp4"
+
+
+async def test_retry_after_clip_commit_preserves_review_and_export(
+    initialised_db, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from autoclip.db.models import ClipEdit, Export
+    from autoclip.pipeline import runner as module
+
+    runner = make_runner(tmp_path)
+    calls = []
+
+    async def detect(*args, **kwargs):
+        calls.append(True)
+        return [Clip(id="committed", job_id=runner.job.id, start_s=0, end_s=1)]
+
+    async def release():
+        pass
+
+    monkeypatch.setattr(
+        module, "build_provider", lambda *a: SimpleNamespace(name="local", release=release)
+    )
+    monkeypatch.setattr(module.highlights, "detect", detect)
+    monkeypatch.setattr(
+        runner, "_finish_stage", lambda stage: (_ for _ in ()).throw(RuntimeError("crash"))
+    )
+    with pytest.raises(RuntimeError, match="crash"):
+        await runner._stage_highlights(Transcript(), [])
+    assert store.get_clip("committed") is not None
+    assert not (runner.workspace.root / "selection.json").exists()
+    store.update_clip("committed", status="kept")
+    store.upsert_clip_edit(ClipEdit(clip_id="committed", ratio="1:1"))
+    store.create_export(Export(id="export", clip_id="committed", path="result.mp4"))
+    fresh = PipelineRunner(store.get_job(runner.job.id), runner.source, settings=runner.settings)
+    clips = await fresh._stage_highlights(Transcript(), [])
+    assert calls == [True]
+    assert [clip.id for clip in clips] == ["committed"]
+    assert store.get_clip("committed").status == "kept"
+    assert store.get_clip_edit("committed").ratio == "1:1"
+    assert store.get_export("export").path == "result.mp4"
+
+
+def test_failed_selection_insert_rolls_back_clips_provenance_and_dependents(
+    initialised_db, tmp_path
+):
+    import sqlite3
+
+    from autoclip.db.models import ClipEdit, Export
+
+    runner = make_runner(tmp_path)
+    original = Clip(id="old", job_id=runner.job.id, start_s=0, end_s=1, status="kept")
+    store.replace_clips(runner.job.id, [original], highlight_fingerprint="old-key")
+    store.upsert_clip_edit(ClipEdit(clip_id="old", ratio="1:1"))
+    store.create_export(Export(id="export", clip_id="old", path="result.mp4"))
+    duplicate = Clip(id="new", job_id=runner.job.id, start_s=0, end_s=1)
+    with pytest.raises(sqlite3.IntegrityError):
+        store.replace_clips(runner.job.id, [duplicate, duplicate], highlight_fingerprint="new-key")
+    key, clips = store.get_highlight_selection(runner.job.id)
+    assert key == "old-key"
+    assert [(clip.id, clip.status) for clip in clips] == [("old", "kept")]
+    assert store.get_clip_edit("old").ratio == "1:1"
+    assert store.get_export("export").path == "result.mp4"
+
+
 async def test_empty_highlight_result_is_reused_but_config_change_recomputes(
     initialised_db, tmp_path, monkeypatch
 ):

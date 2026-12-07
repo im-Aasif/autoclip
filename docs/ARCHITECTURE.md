@@ -75,7 +75,7 @@ By default, AutoClip stores its data in `.autoclip` inside your user home direct
 | `autoclip.db` | A local SQLite database containing records of sources, jobs, clips, campaigns and edits. |
 | `config.json` | App settings. API keys use the operating system keyring when available; AutoClip warns if it falls back to local file storage. |
 
-Intermediate files allow a retry to reuse completed work where possible instead of repeating every stage. They can also take up disk space. Avoid deleting files while a job is running or when you still need its saved results.
+Intermediate files allow a retry to reuse completed work where possible instead of repeating every stage. The highlight selection and the fingerprint used to verify it are saved together in SQLite, so an interruption cannot leave the selected clips committed without their provenance. Intermediate files can take up disk space. Avoid deleting files while a job is running or when you still need its saved results.
 
 ## Repository map
 

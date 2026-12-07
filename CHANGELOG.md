@@ -58,3 +58,13 @@ Each of these was found by running the thing, not by reading it:
   without narrowing it, silently violating the declared aspect ratio.
 - **The preview showed different framing from the export**, centre-cropping while
   the renderer tracked the speaker.
+
+### Fixed
+
+- Send compatible highlight-generation requests to current Claude models and
+  use a supported Gemini default.
+- Use display-oriented dimensions when cropping videos with rotation metadata.
+- Save highlight provenance and clip candidates atomically so retries can
+  recover cleanly after an interruption.
+- Preserve rapid settings edits and restore the saved trim when a trim request
+  is rejected.

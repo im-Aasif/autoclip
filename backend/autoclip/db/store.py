@@ -264,13 +264,23 @@ def get_transcript(job_id: str) -> Transcript | None:
 # --------------------------------------------------------------------------
 
 
-def replace_clips(job_id: str, clips: list[Clip]) -> list[Clip]:
+def replace_clips(
+    job_id: str,
+    clips: list[Clip],
+    *,
+    highlight_fingerprint: str | None = None,
+    warnings: list[str] | None = None,
+) -> list[Clip]:
     """Swap in a fresh set of clips for a job.
 
     Used when highlight detection reruns — a retry should not leave the previous
-    run's candidates behind.
+    run's candidates behind. A supplied highlight fingerprint is committed
+    with the rows, including an empty selection. Without one, provenance is
+    invalidated and legacy files cannot later revalidate the replacement.
     """
     with connection() as conn:
+        if any(c.job_id != job_id for c in clips):
+            raise ValueError("All clips must belong to the requested job")
         conn.execute("DELETE FROM clips WHERE job_id = ?", (job_id,))
         conn.executemany(
             """
@@ -300,7 +310,59 @@ def replace_clips(job_id: str, clips: list[Clip]) -> list[Clip]:
                 for c in clips
             ],
         )
+        conn.execute(
+            "UPDATE jobs SET highlight_fingerprint = ? WHERE id = ?",
+            (highlight_fingerprint or "", job_id),
+        )
+        if warnings is not None:
+            conn.execute(
+                "UPDATE jobs SET warnings_json = ? WHERE id = ?",
+                (json.dumps(warnings), job_id),
+            )
     return clips
+
+
+def get_highlight_fingerprint(job_id: str) -> str | None:
+    """Return NULL for unpromoted legacy jobs, or '' for invalidated provenance."""
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT highlight_fingerprint FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def get_highlight_selection(job_id: str) -> tuple[str | None, list[Clip]]:
+    """Read provenance and clips from the same SQLite snapshot."""
+    with connection() as conn:
+        conn.execute("BEGIN")
+        row = conn.execute(
+            "SELECT highlight_fingerprint FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT * FROM clips WHERE job_id = ? ORDER BY rank ASC", (job_id,)
+        ).fetchall()
+    return (row[0] if row else None, [Clip.from_row(r) for r in rows])
+
+
+def promote_highlight_fingerprint(job_id: str, fingerprint: str, clip_ids: list[str]) -> bool:
+    """Promote validated legacy provenance only if its clip manifest still matches."""
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT highlight_fingerprint FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT id FROM clips WHERE job_id = ? ORDER BY rank ASC", (job_id,)
+            )
+        ]
+        if row is None or row[0] is not None or ids != clip_ids:
+            return False
+        conn.execute(
+            "UPDATE jobs SET highlight_fingerprint = ? WHERE id = ?", (fingerprint, job_id)
+        )
+        return True
 
 
 def get_clip(clip_id: str) -> Clip | None:

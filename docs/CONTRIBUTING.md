@@ -38,9 +38,18 @@ pytest -m slow          # real ffmpeg renders; slower, worth it
 cd frontend && npm run build
 ```
 
-CI runs all of this on Linux, macOS, and Windows. The Windows leg is not
-decoration — filtergraph path escaping and keyring behaviour genuinely differ
-there, and both have already produced bugs.
+CI runs the backend checks on Linux, macOS, and Windows. The Windows leg
+catches differences in filtergraph path escaping and keyring behaviour.
+
+The frontend CI job also runs Chromium regression tests. From `frontend/`:
+
+```bash
+npx playwright install chromium
+npm run test:browser
+```
+
+The browser tests mock the API; they do not need a running Python backend, model
+downloads, or provider credentials.
 
 ## Where things are
 
