@@ -6,12 +6,15 @@ import asyncio
 import logging
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
+from .. import paths
 from ..config import load as load_settings
 from ..db import store
+from ..db.models import Source
 from ..pipeline import ingest
 from .schemas import SourceOut, YouTubeIngestIn
 
@@ -22,6 +25,40 @@ router = APIRouter(prefix="/api/sources", tags=["sources"])
 #: Uploads stream to disk in chunks rather than being buffered whole — source
 #: videos routinely exceed available RAM.
 UPLOAD_CHUNK = 4 * 1024 * 1024
+
+
+async def _import_and_register(import_source: Callable[[], Source]) -> Source:
+    """Keep the worker alive through registration, even if the request is cancelled."""
+
+    def run() -> Source:
+        source = import_source()
+        try:
+            store.create_source(source)
+        except BaseException:
+            # Only the newly allocated source directory belongs to this import.
+            try:
+                shutil.rmtree(paths.source_media_dir(source.id))
+            except BaseException:
+                log.warning("Could not clean up source %s", source.id, exc_info=True)
+            raise
+        return source
+
+    task = asyncio.create_task(asyncio.to_thread(run))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A thread cannot be stopped by cancelling its awaiter. Join it before
+        # the caller cleans up staging, including if cancellation is repeated.
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        if not task.cancelled():
+            task.exception()  # Retrieve any worker failure; cancellation wins.
+        raise
 
 
 @router.get("", response_model=list[SourceOut])
@@ -50,23 +87,24 @@ async def ingest_youtube(payload: YouTubeIngestIn) -> SourceOut:
             update={"cookies_from_browser": payload.cookies_from_browser}
         )
 
-    try:
-        source = await asyncio.to_thread(ingest.ingest_youtube, payload.url, settings)
-    except ingest.IngestError as exc:
-        # 422 rather than 500: the request was well-formed, but the content
-        # can't be fetched, and the hint tells the user what to change.
-        raise HTTPException(
-            status_code=422, detail={"message": str(exc), "hint": exc.hint}
-        ) from exc
+    def import_youtube() -> Source:
+        try:
+            return ingest.ingest_youtube(payload.url, settings)
+        except ingest.IngestError as exc:
+            # The content can't be fetched; the hint tells the user what to change.
+            raise HTTPException(
+                status_code=422, detail={"message": str(exc), "hint": exc.hint}
+            ) from exc
 
-    await asyncio.to_thread(store.create_source, source)
+    source = await _import_and_register(import_youtube)
     return SourceOut.of(source)
 
 
 @router.post("/upload", response_model=SourceOut, status_code=201)
 async def upload_source(file: UploadFile = File(...)) -> SourceOut:
     """Accept a media upload and register it as a source."""
-    filename = Path(file.filename or "upload")
+    original_basename = (file.filename or "upload").replace("\\", "/").rsplit("/", 1)[-1]
+    filename = Path(original_basename)
     suffix = filename.suffix.lower()
     if suffix not in ingest.ACCEPTED_SUFFIXES:
         raise HTTPException(
@@ -79,26 +117,35 @@ async def upload_source(file: UploadFile = File(...)) -> SourceOut:
 
     # Stage to a temp file first so a failed or abandoned upload never leaves a
     # half-written file in the media store.
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as staging:
-        staging_path = Path(staging.name)
+    staging_path = None
+    try:
         try:
-            while chunk := await file.read(UPLOAD_CHUNK):
-                staging.write(chunk)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as staging:
+                staging_path = Path(staging.name)
+                while chunk := await file.read(UPLOAD_CHUNK):
+                    staging.write(chunk)
         except Exception as exc:
-            staging_path.unlink(missing_ok=True)
             raise HTTPException(status_code=500, detail="Upload failed.") from exc
 
-    try:
-        source = await asyncio.to_thread(
-            ingest.ingest_file, staging_path, move=True, title=filename.stem
-        )
-    except ingest.IngestError as exc:
-        staging_path.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=422, detail={"message": str(exc), "hint": exc.hint}
-        ) from exc
-    finally:
-        shutil.rmtree(staging_path.parent / staging_path.name, ignore_errors=True)
+        assert staging_path is not None
+        staged_file = staging_path
 
-    await asyncio.to_thread(store.create_source, source)
+        def import_upload() -> Source:
+            try:
+                source = ingest.ingest_file(staged_file, move=True, title=filename.stem)
+            except ingest.IngestError as exc:
+                raise HTTPException(
+                    status_code=422, detail={"message": str(exc), "hint": exc.hint}
+                ) from exc
+            source.filename = original_basename
+            return source
+
+        source = await _import_and_register(import_upload)
+    finally:
+        if staging_path is not None:
+            try:
+                staging_path.unlink(missing_ok=True)
+            except OSError:
+                log.warning("Could not remove upload staging file %s", staging_path, exc_info=True)
+
     return SourceOut.of(source)

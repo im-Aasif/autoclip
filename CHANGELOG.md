@@ -68,6 +68,12 @@ Each of these was found by running the thing, not by reading it:
   recover cleanly after an interruption.
 - Preserve rapid settings edits and restore the saved trim when a trim request
   is rejected.
+- Keep exporting with a centered crop when face tracking is unavailable, and
+  honor the CLI's `--centre-crop` override on retries and later renders.
+- Adapt Ollama's transcript windows for longer clips without increasing its
+  context allocation. Serialize Ollama post suggestions with other GPU work.
+- Clean up failed media imports, preserve original upload filenames, and
+  prevent the import screen from starting a second import while one is active.
 - Honor the saved SRT preference in browser exports and offer a subtitle
   download when a sidecar exists. Report each batch export result and let
   users retry only failed clips.

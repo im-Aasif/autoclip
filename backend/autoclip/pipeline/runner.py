@@ -31,7 +31,7 @@ from ..providers import build_provider, detection_config
 from ..providers.base import load_prompt
 from . import Stage, cache, captions, export, ffmpeg, highlights, prepare, transcribe
 from .prepare import Silence
-from .reframe import ReframeConfig, build_crop_path
+from .reframe import GENERAL_ZOOM, ReframeConfig, build_crop_path
 from .reframe.croppath import CropPath
 from .resources import PipelineCancelled, async_resources
 from .transcript import Transcript, Word
@@ -526,13 +526,18 @@ class PipelineRunner:
             self._finish_stage(stage)
             return crop_paths
 
+        fallback_warning = None
         for index, clip in enumerate(clips):
             self._check_cancelled()
             cached = self.workspace.crop_path(clip.id)
             edit = store.get_clip_edit(clip.id)
             ratio = edit.ratio if edit else self.settings.export.ratio
             aspect = {"9:16": (9, 16), "1:1": (1, 1), "16:9": (16, 9)}[ratio]
-            config = ReframeConfig(aspect_w=aspect[0], aspect_h=aspect[1])
+            config = ReframeConfig(
+                aspect_w=aspect[0],
+                aspect_h=aspect[1],
+                centre_only=self.settings.export.centre_crop,
+            )
             crop_key = cache.crop_key(
                 self._source_key(), transcript, config, clip.start_s, clip.end_s
             )
@@ -541,14 +546,25 @@ class PipelineRunner:
             except (OSError, ValueError, KeyError, TypeError):
                 path = None
             if path is None or not path.matches(clip.start_s, clip.end_s, ratio):
+                build_config = config
+                if fallback_warning:
+                    build_config = ReframeConfig(
+                        aspect_w=aspect[0], aspect_h=aspect[1], centre_only=True
+                    )
                 crop_paths[clip.id] = build_crop_path(
                     source_path,
                     start_s=clip.start_s,
                     end_s=clip.end_s,
                     transcript=transcript,
-                    config=config,
+                    config=build_config,
                     cancelled=self._is_cancelled,
                 )
+                if fallback_warning:
+                    crop_paths[clip.id].warning = fallback_warning
+                    for segment in crop_paths[clip.id].segments:
+                        segment.zoom = GENERAL_ZOOM
+                elif crop_paths[clip.id].warning:
+                    fallback_warning = crop_paths[clip.id].warning
                 self._check_cancelled()
                 crop_paths[clip.id].source_start_s = clip.start_s
                 crop_paths[clip.id].source_end_s = clip.end_s
@@ -557,6 +573,12 @@ class PipelineRunner:
                 cache.record(cached, crop_key)
             else:
                 crop_paths[clip.id] = path
+
+            warning = crop_paths[clip.id].warning
+            if warning:
+                job = store.get_job(self.job.id)
+                if job and warning not in job.warnings:
+                    store.update_job(self.job.id, warnings=[*job.warnings, warning])
 
             self._emit(stage, (index + 1) / len(clips), f"Reframing clip {index + 1}")
 

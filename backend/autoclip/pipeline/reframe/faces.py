@@ -114,19 +114,34 @@ def sample_faces(
 
     from ... import models
 
-    model_file = models.ensure("face_landmarker")
-
-    options = FaceLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=str(model_file)),
-        running_mode=RunningMode.VIDEO,
-        num_faces=max_faces,
-        min_face_detection_confidence=0.4,
-        min_tracking_confidence=0.4,
-    )
+    if cancelled and cancelled():
+        raise PipelineCancelled("Face tracking cancelled.")
+    try:
+        model_file = models.ensure("face_landmarker")
+    except (models.ModelDownloadError, OSError) as exc:
+        if cancelled and cancelled():
+            raise PipelineCancelled("Face tracking cancelled.") from exc
+        raise FaceDetectionUnavailable(f"Face model unavailable: {exc}") from exc
 
     observations: list[FaceObservation] = []
 
-    with FaceLandmarker.create_from_options(options) as landmarker:
+    try:
+        options = FaceLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(model_file)),
+            running_mode=RunningMode.VIDEO,
+            num_faces=max_faces,
+            min_face_detection_confidence=0.4,
+            min_tracking_confidence=0.4,
+        )
+        landmarker_instance = FaceLandmarker.create_from_options(options)
+    except PipelineCancelled:
+        raise
+    except Exception as exc:
+        if cancelled and cancelled():
+            raise PipelineCancelled("Face tracking cancelled.") from exc
+        raise FaceDetectionUnavailable(f"Face landmarker initialization failed: {exc}") from exc
+
+    with landmarker_instance as landmarker:
         for timestamp, frame, width, height in _iter_frames(cv2, video, start_s, end_s, sample_fps):
             if cancelled and cancelled():
                 raise PipelineCancelled("Face tracking cancelled.")

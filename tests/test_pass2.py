@@ -127,6 +127,51 @@ async def test_manual_render_waits_for_pipeline_resources():
     assert entered.is_set()
 
 
+async def test_post_suggestion_holds_resource_gate_through_release(monkeypatch):
+    import contextvars
+    from types import SimpleNamespace
+
+    from autoclip.api import clips
+
+    completed = asyncio.Event()
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+
+    async def complete(*args):
+        completed.set()
+        return '{"caption":"hello","hashtags":["#test"]}'
+
+    async def release():
+        release_started.set()
+        await allow_release.wait()
+
+    async def words(_):
+        return [SimpleNamespace(text="hello")]
+
+    monkeypatch.setattr(clips.store, "get_clip", lambda _: SimpleNamespace(job_id="j", title="t"))
+    monkeypatch.setattr(clips.store, "get_job", lambda _: None)
+    monkeypatch.setattr(clips, "clip_words", words)
+    monkeypatch.setattr(
+        clips,
+        "build_provider",
+        lambda: SimpleNamespace(name="ollama", _complete=complete, release=release),
+    )
+    try:
+        async with resources.async_resources():
+            task = contextvars.Context().run(asyncio.create_task, clips.post_suggestion("clip"))
+            await asyncio.sleep(0.05)
+            assert not completed.is_set()
+        await asyncio.wait_for(release_started.wait(), 2)
+        assert completed.is_set()
+        acquired = resources._gate.acquire(blocking=False)
+        if acquired:
+            resources._gate.release()
+        assert not acquired
+    finally:
+        allow_release.set()
+        await asyncio.wait_for(task, 2)
+
+
 async def test_waiting_job_cancels_without_acquiring_resources():
     import contextvars
 

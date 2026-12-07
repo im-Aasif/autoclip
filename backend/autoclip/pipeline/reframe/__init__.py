@@ -65,6 +65,7 @@ FIT_IF_SPREAD_EXCEEDS = 0.95
 #: Slow push-in applied to shots with no face at all, to stop a static wide from
 #: feeling like a still image. Off by default — see the note in export._zoom_filter.
 GENERAL_ZOOM = 0.0
+FACE_FALLBACK_WARNING = "Face detection was unavailable; centre crop was used."
 
 
 @dataclass
@@ -95,6 +96,8 @@ def build_crop_path(
         video exists; 0 <= start_s < end_s <= source duration.
     """
     config = config or ReframeConfig()
+    if cancelled and cancelled():
+        raise PipelineCancelled("Reframing cancelled.")
     duration = end_s - start_s
 
     info = ffmpeg.probe(video)
@@ -118,8 +121,10 @@ def build_crop_path(
             cancelled=cancelled,
         )
     except FaceDetectionUnavailable as exc:
+        if cancelled and cancelled():
+            raise PipelineCancelled("Reframing cancelled.") from exc
         log.warning("Face detection unavailable (%s); using a centre crop.", exc)
-        return centre_crop(
+        path = centre_crop(
             source_w,
             source_h,
             duration,
@@ -127,6 +132,8 @@ def build_crop_path(
             aspect_h=config.aspect_h,
             zoom=GENERAL_ZOOM,
         )
+        path.warning = FACE_FALLBACK_WARNING
+        return path
 
     if not observations:
         log.info("No faces detected in %s; using a centre crop.", video.name)

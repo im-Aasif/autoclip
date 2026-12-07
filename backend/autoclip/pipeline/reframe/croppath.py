@@ -99,6 +99,7 @@ class CropPath:
     source_start_s: float | None = None
     source_end_s: float | None = None
     ratio: str | None = None
+    warning: str | None = None
 
     def matches(self, start_s: float, end_s: float, ratio: str) -> bool:
         return self.source_start_s == start_s and self.source_end_s == end_s and self.ratio == ratio
@@ -108,7 +109,7 @@ class CropPath:
         return self.segments[-1].end_s if self.segments else 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "source_width": self.source_width,
             "source_height": self.source_height,
             "source_start_s": self.source_start_s,
@@ -116,6 +117,9 @@ class CropPath:
             "ratio": self.ratio,
             "segments": [{**asdict(s), "strategy": s.strategy.value} for s in self.segments],
         }
+        if self.warning:
+            result["warning"] = self.warning
+        return result
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CropPath:
@@ -140,6 +144,7 @@ class CropPath:
             source_start_s=data.get("source_start_s"),
             source_end_s=data.get("source_end_s"),
             ratio=data.get("ratio"),
+            warning=data.get("warning"),
             segments=segments,
         )
 

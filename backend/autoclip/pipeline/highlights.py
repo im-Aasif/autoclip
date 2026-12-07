@@ -14,11 +14,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from bisect import bisect_right
 from collections.abc import Callable
 from pathlib import Path
 
 from ..db.models import Clip, new_id
 from ..providers import ClipCandidate, DetectionConfig, LLMProvider, TranscriptWindow
+from ..providers.base import load_prompt, render_window_prompt
+from ..providers.ollama_provider import CONTEXT_LENGTH
 from . import boundaries
 from .prepare import Silence
 from .text import normalised_tokens
@@ -154,6 +157,80 @@ def render_window_text(transcript: Transcript, first: int, last: int) -> str:
     return " ".join(parts).strip()
 
 
+def _local_windows(
+    transcript: Transcript, config: DetectionConfig, *, expand: bool = False
+) -> list[TranscriptWindow]:
+    """Build bounded local prompts, allowing longer clips without growing num_ctx.
+
+    The estimate deliberately charges for timestamp/index punctuation separately
+    from UTF-8 text. It is not a model-specific tokenizer; the remaining context
+    is reserved for output, chat framing and validation feedback on a retry.
+    """
+    if not transcript.words:
+        return []
+    words = transcript.words
+    if words[-1].end - words[0].start < config.min_duration_s:
+        return []
+    warnings = transcript.quality_warnings()
+    empty = TranscriptWindow(
+        text="",
+        first_word=0,
+        last_word=len(words) - 1,
+        language=transcript.language,
+        quality_warnings=warnings,
+    )
+    overhead = load_prompt(config.prompt_version) + render_window_prompt(empty, config)
+    # 1536 tokens are not available to the input: reserve response and repair.
+    budget = CONTEXT_LENGTH - 1536 - (len(overhead.encode("utf-8")) + 2) // 3
+    costs = [
+        10 + (len(w.text.encode("utf-8")) + len((w.speaker or "").encode("utf-8")) + 2) // 3
+        for w in words
+    ]
+    starts = [w.start for w in words]
+    windows: list[TranscriptWindow] = []
+    cursor = 0
+    # Retain the established small requests for ordinary 15-second minimums.
+    word_limit = 120 if config.min_duration_s <= 20 and not expand else CONTEXT_LENGTH
+    window_s = max(120.0, config.min_duration_s * 2)
+    overlap_s = max(20.0, config.min_duration_s)
+    while cursor < len(words):
+        last = cursor
+        used = 0
+        while (
+            last < len(words)
+            and last - cursor < word_limit
+            and (last == cursor or words[last].end <= words[cursor].start + window_s)
+            and used + costs[last] <= budget
+        ):
+            used += costs[last]
+            last += 1
+        if last == cursor:
+            raise HighlightError(
+                "Ollama's local context cannot fit the transcript and prompt. "
+                "Shorten campaign guidance or use a hosted provider."
+            )
+        windows.append(_make_window(transcript, cursor, last - 1, warnings))
+        if last == len(words):
+            break
+        next_time = words[last - 1].end - overlap_s
+        next_cursor = bisect_right(starts, next_time) - 1
+        # Permit up to 75% overlap when longer clips need seam coverage, while
+        # bounding requests to at most roughly four per window's worth of words.
+        # Ordinary short-clip jobs retain their existing half-window bound.
+        divisor = 4 if config.min_duration_s > 20 or expand else 2
+        cursor = max(cursor + max(1, (last - cursor + divisor - 1) // divisor), next_cursor)
+
+    if not any(window.duration_s >= config.min_duration_s for window in windows):
+        if word_limit == 120:
+            return _local_windows(transcript, config, expand=True)
+        raise HighlightError(
+            f"The {config.min_duration_s:g}s minimum clip length cannot fit in Ollama's "
+            "local context for this transcript. Reduce the minimum clip length, shorten "
+            "campaign guidance, or use a hosted provider."
+        )
+    return windows
+
+
 # --------------------------------------------------------------------------
 # Detection
 # --------------------------------------------------------------------------
@@ -171,13 +248,12 @@ async def detect(
 ) -> list[Clip]:
     """Run detection across the whole transcript and return ranked clips."""
     windows = (
-        build_windows(transcript, window_s=120, overlap_s=20, max_words=120)
+        _local_windows(transcript, config)
         if provider.name == "ollama"
         else build_windows(transcript)
     )
-    if not windows:
+    if not transcript.words:
         raise HighlightError("The transcript is empty, so there is nothing to clip.")
-
     log.info("Detecting highlights across %d window(s) with %s.", len(windows), provider.name)
 
     concurrency = LOCAL_CONCURRENCY if provider.name == "ollama" else HOSTED_CONCURRENCY
@@ -207,6 +283,10 @@ async def detect(
         temporary = diagnostics_path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(diagnostics_path)
+
+    if not windows:
+        save_diagnostics()
+        return []
 
     async def run_window(window: TranscriptWindow) -> list[ClipCandidate]:
         nonlocal completed
