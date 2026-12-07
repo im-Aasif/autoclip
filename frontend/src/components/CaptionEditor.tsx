@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { formatTimecode, type Word } from '../api'
 
@@ -26,15 +26,18 @@ export function CaptionEditor({
 }) {
   const [editing, setEditing] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
+  const [original, setOriginal] = useState('')
+  const active = useRef<{ index: number; draft: string; original: string } | null>(null)
 
-  useEffect(() => setEditing(null), [words.length])
+  useEffect(() => { active.current = null; setEditing(null) }, [words.length])
 
   const commit = (index: number) => {
-    const text = draft.trim()
-    if (text && text !== words[index].text) {
-      const next = words.map((word, i) => (i === index ? { ...word, text } : word))
-      onChange(next)
-    }
+    const current = active.current
+    if (!current || current.index !== index) return
+    active.current = null
+    const text = current.draft.trim() || current.original
+    const next = words.map((word, i) => (i === index ? { ...word, text } : word))
+    onChange(next)
     setEditing(null)
   }
 
@@ -63,17 +66,28 @@ export function CaptionEditor({
               autoFocus
               disabled={saving}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const text = e.target.value
+                if (active.current?.index === index) active.current.draft = text
+                setDraft(text)
+                onChange(words.map((item, i) => i === index ? { ...item, text } : item))
+              }}
               onBlur={() => commit(index)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') commit(index)
-                if (e.key === 'Escape') setEditing(null)
+                if (e.key === 'Escape') {
+                  active.current = null
+                  onChange(words.map((item, i) => i === index ? { ...item, text: original } : item))
+                  setEditing(null)
+                }
                 if (e.key === 'Tab') {
                   e.preventDefault()
                   commit(index)
                   const next = index + (e.shiftKey ? -1 : 1)
                   if (next >= 0 && next < words.length) {
                     setDraft(words[next].text)
+                    setOriginal(words[next].text)
+                    active.current = { index: next, draft: words[next].text, original: words[next].text }
                     setEditing(next)
                   }
                 }
@@ -87,6 +101,8 @@ export function CaptionEditor({
               disabled={saving}
               onClick={() => {
                 setDraft(word.text)
+                setOriginal(word.text)
+                active.current = { index, draft: word.text, original: word.text }
                 setEditing(index)
               }}
               title={formatTimecode(word.start)}
@@ -99,11 +115,11 @@ export function CaptionEditor({
       </div>
 
       <div className="mt-4 flex items-center gap-4">
-        <button onClick={onSave} disabled={!dirty || saving} className="btn btn-ghost">
+        <button onClick={() => { if (active.current) commit(active.current.index); onSave() }} disabled={!dirty || saving} className="btn btn-ghost">
           {saving ? 'Saving…' : 'Save edits'}
         </button>
         {dirty && onDiscard && (
-          <button onClick={onDiscard} disabled={saving} className="btn btn-quiet">
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => { active.current = null; setEditing(null); onDiscard() }} disabled={saving} className="btn btn-quiet">
             Discard edits
           </button>
         )}

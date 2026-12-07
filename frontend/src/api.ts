@@ -285,7 +285,7 @@ export const api = {
   },
 
   listJobs: (limit = 25) => request<Job[]>(`/api/jobs?limit=${limit}`),
-  getJob: (id: string) => request<Job>(`/api/jobs/${id}`),
+  getJob: (id: string, signal?: AbortSignal) => request<Job>(`/api/jobs/${id}`, { signal }),
 
   listCampaigns: () => request<Campaign[]>('/api/campaigns'),
   previewCampaign: (campaign: Campaign) => request<{ core: string; selection_guidance: string }>('/api/campaigns/preview', {

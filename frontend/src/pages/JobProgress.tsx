@@ -19,7 +19,7 @@ const STAGES = [
 export function JobProgress() {
   const { jobId } = useParams()
   const navigate = useNavigate()
-  const { job, progress } = useJobStream(jobId)
+  const { job, progress, loadState, reconnecting, retry: retryConnection } = useJobStream(jobId)
   const [cancelling, setCancelling] = useState(false)
   const [actionError, setActionError] = useState<Error | null>(null)
 
@@ -32,7 +32,15 @@ export function JobProgress() {
   }, [job?.status, job?.id, navigate])
 
   if (!job) {
-    return <p className="pt-24 text-sm text-ink-500">Loading…</p>
+    if (loadState === 'loading') return <p className="pt-24 text-sm text-ink-500" role="status">Loading…</p>
+    return (
+      <div className="pt-24" role="alert">
+        <p className="text-sm text-ink-100">
+          {loadState === 'not-found' ? 'Job not found.' : 'Job is unavailable right now. Please try again.'}
+        </p>
+        <button onClick={retryConnection} className="btn btn-ghost mt-4">Try again</button>
+      </div>
+    )
   }
 
   const activeIndex = STAGES.findIndex((s) => s.key === job.current_stage)
@@ -62,6 +70,12 @@ export function JobProgress() {
 
   return (
     <div className="pt-14">
+      {reconnecting && (
+        <div className="mb-6 flex flex-wrap items-center gap-3 text-sm text-ink-500" role="status">
+          <span>Live updates disconnected. Reconnecting and checking for updates…</span>
+          <button onClick={retryConnection} className="btn btn-ghost">Check now</button>
+        </div>
+      )}
       <div className="rise flex flex-wrap items-baseline justify-between gap-6 border-b border-ink-800 pb-6">
         <div className="min-w-0">
           <p className="eyebrow">{job.status}</p>

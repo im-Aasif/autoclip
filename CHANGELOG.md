@@ -77,3 +77,5 @@ Each of these was found by running the thing, not by reading it:
 - Honor the saved SRT preference in browser exports and offer a subtitle
   download when a sidecar exists. Report each batch export result and let
   users retry only failed clips.
+- Protect unsaved campaign drafts and active caption edits. Show retry options
+  when job progress or clip transcripts cannot be loaded.
