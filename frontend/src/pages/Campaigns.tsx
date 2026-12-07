@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useBlocker } from 'react-router-dom'
 import { api, type Campaign } from '../api'
 import { ErrorNote } from '../components/ErrorNote'
 
@@ -16,33 +17,70 @@ const categoryObjectives: Record<string, string> = {
 export function Campaigns() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [draft, setDraft] = useState<Campaign>(blank())
+  const [baseline, setBaseline] = useState<Campaign>(blank())
   const [error, setError] = useState<Error | null>(null)
   const [saving, setSaving] = useState(false)
+  const [navigationNotice, setNavigationNotice] = useState(false)
   const [preview, setPreview] = useState<string | null>(null)
+  const savingRef = useRef(false)
+  const previewVersion = useRef(0)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const blocker = useBlocker(dirty || saving)
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (saving) {
+      setNavigationNotice(true)
+      blocker.reset()
+    } else if (window.confirm('Discard unsaved campaign changes and leave this page?')) {
+      blocker.proceed()
+    } else {
+      blocker.reset()
+    }
+  }, [blocker, saving])
+  useEffect(() => {
+    if (!dirty && !saving) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty, saving])
   const refresh = () => api.listCampaigns().then(setCampaigns).catch((e) => setError(e as Error))
   useEffect(() => { void refresh() }, [])
-  const set = (key: string, value: unknown) => setDraft((current) => ({ ...current, [key]: value }))
-  const changeCategory = (category: Campaign['category']) => setDraft((current) => ({
+  const invalidatePreview = () => { previewVersion.current++; setPreview(null) }
+  const replaceDraft = (next: Campaign, clean: Campaign = next) => {
+    if (savingRef.current || (dirty && !window.confirm('Discard unsaved campaign changes?'))) return
+    invalidatePreview()
+    setDraft(next)
+    setBaseline(clean)
+  }
+  const set = (key: string, value: unknown) => { invalidatePreview(); setDraft((current) => ({ ...current, [key]: value })) }
+  const changeCategory = (category: Campaign['category']) => { invalidatePreview(); setDraft((current) => ({
     ...current,
     category,
     // Update the suggested objective only if it is empty or still an untouched suggestion.
     objective: !current.objective.trim() || (!current.id && Object.values(categoryObjectives).includes(current.objective))
       ? categoryObjectives[category]
       : current.objective,
-  }))
+  })) }
   const save = async (event: React.FormEvent) => {
-    event.preventDefault(); setSaving(true); setError(null)
-    try { const saved = await api.saveCampaign(draft); setDraft(saved); await refresh() }
-    catch (e) { setError(e as Error) } finally { setSaving(false) }
+    event.preventDefault()
+    if (savingRef.current) return
+    savingRef.current = true; setSaving(true); setNavigationNotice(false); setError(null); invalidatePreview()
+    try { const saved = await api.saveCampaign(draft); setDraft(saved); setBaseline(saved); await refresh() }
+    catch (e) { setError(e as Error) } finally { savingRef.current = false; setSaving(false); setNavigationNotice(false) }
   }
   return <div className="max-w-4xl pt-14">
     <h1 className="font-display text-5xl text-ink-100">Campaigns</h1>
     <div className="mt-8 flex flex-wrap gap-3">
-      <button className="btn btn-quiet" onClick={() => setDraft(blank())}>New campaign</button>
-      {campaigns.map((c) => <button className="btn btn-quiet" key={c.id} onClick={() => setDraft(c)}>{c.name}{c.status === 'archived' ? ' (archived)' : ''}</button>)}
+      <button className="btn btn-quiet" disabled={saving} onClick={() => replaceDraft(blank())}>New campaign</button>
+      {campaigns.map((c) => <button className="btn btn-quiet" disabled={saving} key={c.id} onClick={() => replaceDraft(c)}>{c.name}{c.status === 'archived' ? ' (archived)' : ''}</button>)}
     </div>
     {error && <div className="mt-4"><ErrorNote error={error} onDismiss={() => setError(null)} /></div>}
+    {navigationNotice && <p role="status" className="mt-4 text-sm text-ink-400">Please wait for the campaign save to finish before leaving this page.</p>}
     <form className="mt-8 grid gap-5" onSubmit={save}>
+      <fieldset disabled={saving} className="grid gap-5">
       <label>Name<input className="field mt-1" required value={draft.name} onChange={(e) => set('name', e.target.value)} /></label>
       <label>Category<select className="field mt-1" value={draft.category} onChange={(e) => changeCategory(e.target.value as Campaign['category'])}>{['general', 'gaming', 'technology', 'business', 'education', 'entertainment'].map((c) => <option key={c} value={c}>{c}</option>)}</select></label>
       <p className="text-sm text-ink-400">Choosing a category suggests an objective. You can edit it to suit your campaign.</p>
@@ -62,9 +100,10 @@ export function Campaigns() {
       <label><input type="checkbox" checked={draft.status === 'archived'} onChange={(e) => set('status', e.target.checked ? 'archived' : 'active')} /> Archive campaign</label>
         </div>
       </details>
-      <div className="flex gap-3"><button className="btn btn-primary" disabled={saving}>Save campaign</button>{draft.id && <button type="button" className="btn btn-quiet" onClick={() => setDraft({ ...draft, id: undefined, name: `${draft.name} copy` })}>Duplicate</button>}</div>
-      <button type="button" className="btn btn-quiet" onClick={() => { setError(null); api.previewCampaign(draft).then((result) => setPreview(`${result.core}\n\n${result.selection_guidance}`)).catch((e) => setError(e as Error)) }}>Preview detection instructions</button>
+      <div className="flex gap-3"><button className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save campaign'}</button>{draft.id && <button type="button" className="btn btn-quiet" onClick={() => replaceDraft({ ...baseline, id: undefined, name: `${baseline.name} copy` }, blank())}>Duplicate</button>}</div>
+      <button type="button" className="btn btn-quiet" onClick={() => { setError(null); const version = ++previewVersion.current; api.previewCampaign(draft).then((result) => { if (version === previewVersion.current) setPreview(`${result.core}\n\n${result.selection_guidance}`) }).catch((e) => { if (version === previewVersion.current) setError(e as Error) }) }}>Preview detection instructions</button>
       {preview && <pre className="whitespace-pre-wrap break-words border border-ink-800 p-4 text-xs text-ink-300">{preview}</pre>}
+      </fieldset>
     </form>
     <p className="mt-8 text-sm text-ink-400">Requirements are displayed for review. Source eligibility, visual content and post-publication results are not verified automatically.</p>
   </div>

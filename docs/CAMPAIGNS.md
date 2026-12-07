@@ -5,6 +5,9 @@ active profile on the New page before entering a URL or uploading media. Generic
 highlights remain available. The Foltyn GTA 6 example is created once when the
 database is upgraded; it can be edited or archived like any other profile.
 
+Save your campaign before switching profiles or leaving the page. If you have
+unsaved changes, AutoClip asks before discarding them.
+
 The campaign's selection preferences and category influence the highlight
 request. Global clip settings are overridden by campaign duration and count
 defaults, then by options explicitly set for the job. The complete profile is

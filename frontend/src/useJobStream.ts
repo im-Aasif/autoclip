@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { api, type Job } from './api'
+import { api, ApiError, type Job } from './api'
 
 export interface StageProgress {
   stage: string
@@ -9,100 +9,156 @@ export interface StageProgress {
   message: string
 }
 
-/**
- * Subscribe to a job's Server-Sent Event stream.
- *
- * EventSource reconnects on its own, and the server replays a snapshot on every
- * connection, so a dropped connection self-heals without any retry logic here.
- * The one thing worth guarding is a terminal state: once a job is done there is
- * nothing left to stream, and an open connection would just churn heartbeats.
- */
+const isTerminal = (status: Job['status']) => ['done', 'failed', 'cancelled'].includes(status)
+
 export function useJobStream(jobId: string | undefined) {
   const [job, setJob] = useState<Job | null>(null)
   const [progress, setProgress] = useState<StageProgress | null>(null)
   const [connected, setConnected] = useState(false)
-  const sourceRef = useRef<EventSource | null>(null)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'not-found' | 'unavailable'>('loading')
+  const [reconnecting, setReconnecting] = useState(false)
+  const retryRef = useRef<() => void>(() => {})
 
   useEffect(() => {
-    if (!jobId) return
-
     let cancelled = false
+    let terminal = false
+    let revision = 0
+    let requestId = 0
+    let inFlight = false
+    let activeRequest: { controller: AbortController; timeout: ReturnType<typeof setTimeout> } | null = null
+    let latestJob: Job | null = null
+    let latestProgress: StageProgress | null = null
+    let interval: ReturnType<typeof setInterval> | undefined
     setJob(null)
     setProgress(null)
     setConnected(false)
+    setReconnecting(false)
+    setLoadState(jobId ? 'loading' : 'not-found')
+    if (!jobId) return
 
     const source = new EventSource(`/api/jobs/${jobId}/events`)
-    sourceRef.current = source
-
     const close = () => {
       source.close()
       setConnected(false)
+      setReconnecting(false)
     }
-
-    // Reconcile with durable state even if a proxy or connection loses events.
-    const reconcile = setInterval(() => {
-      void api.getJob(jobId).then((current) => {
-        if (cancelled) return
-        setJob(current)
-        if (['done', 'failed', 'cancelled'].includes(current.status)) {
-          setProgress(null)
-          close()
+    const applyJob = (current: Job) => {
+      if (terminal && !isTerminal(current.status)) return
+      if (latestJob && !isTerminal(current.status) && current.progress < latestJob.progress) return
+      if (!latestJob && latestProgress && !isTerminal(current.status) && latestProgress.overall > current.progress) {
+        current = { ...current, status: 'running', current_stage: latestProgress.stage, progress: latestProgress.overall }
+      }
+      if (latestProgress && (latestProgress.stage !== current.current_stage || current.progress > latestProgress.overall)) {
+        latestProgress = null
+      }
+      latestJob = current
+      setJob(current)
+      setLoadState('ready')
+      setProgress(latestProgress)
+      if (isTerminal(current.status)) {
+        terminal = true
+        latestProgress = null
+        setProgress(null)
+        close()
+        if (interval) clearInterval(interval)
+      }
+    }
+    const reconcile = (supersede = false) => {
+      if (inFlight && !supersede) return
+      if (activeRequest) {
+        clearTimeout(activeRequest.timeout)
+        activeRequest.controller.abort()
+      }
+      inFlight = true
+      const startedRevision = revision
+      const id = ++requestId
+      const controller = new AbortController()
+      const timeout = setTimeout(() => {
+        if (cancelled || id !== requestId) return
+        ++requestId
+        inFlight = false
+        activeRequest = null
+        controller.abort()
+        if (!latestJob) setLoadState('unavailable')
+      }, 10000)
+      activeRequest = { controller, timeout }
+      void api.getJob(jobId, controller.signal).then((current) => {
+        if (cancelled || id !== requestId) return
+        // Stream updates received after this request began are newer than its snapshot.
+        if (startedRevision !== revision && latestJob && !isTerminal(current.status)) return
+        applyJob(current)
+      }).catch((error: unknown) => {
+        if (cancelled || id !== requestId) return
+        if (!latestJob) setLoadState(error instanceof ApiError && error.status === 404 ? 'not-found' : 'unavailable')
+      }).finally(() => {
+        clearTimeout(timeout)
+        if (id === requestId) {
+          inFlight = false
+          activeRequest = null
         }
-      }).catch(() => undefined)
-    }, 15000)
-
-    source.onopen = () => setConnected(true)
-
-    source.addEventListener('snapshot', (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as Job
-      setJob(data)
-      if (['done', 'failed', 'cancelled'].includes(data.status)) close()
-    })
-
-    source.addEventListener('progress', (event) => {
-      const data = JSON.parse((event as MessageEvent).data)
-      setProgress({
-        stage: data.stage,
-        stageProgress: data.stage_progress,
-        overall: data.overall,
-        message: data.message,
       })
-      setJob((current) =>
-        current
-          ? { ...current, status: 'running', current_stage: data.stage, progress: data.overall }
-          : current,
-      )
-    })
+    }
+    retryRef.current = () => reconcile(true)
+    reconcile()
+    interval = setInterval(() => reconcile(), 15000)
 
-    const terminal = (status: Job['status']) => (event: Event) => {
+    source.onopen = () => {
+      if (cancelled || terminal) return
+      setConnected(true)
+      setReconnecting(false)
+    }
+    source.addEventListener('snapshot', (event) => {
+      if (cancelled || terminal) return
+      revision++
+      applyJob(JSON.parse((event as MessageEvent).data) as Job)
+    })
+    source.addEventListener('progress', (event) => {
+      if (cancelled || terminal) return
+      const data = JSON.parse((event as MessageEvent).data)
+      if (data.overall < (latestJob?.progress ?? latestProgress?.overall ?? 0)) return
+      revision++
+      latestProgress = { stage: data.stage, stageProgress: data.stage_progress, overall: data.overall, message: data.message }
+      setProgress(latestProgress)
+      if (latestJob) {
+        latestJob = { ...latestJob, status: 'running', current_stage: data.stage, progress: data.overall }
+        setJob(latestJob)
+      }
+    })
+    const onTerminal = (status: Job['status']) => (event: Event) => {
+      if (cancelled || terminal) return
+      revision++
+      terminal = true
       const data = JSON.parse((event as MessageEvent).data ?? '{}')
-      setJob((current) =>
-        current
-          ? { ...current, status, error: data.error ?? null, progress: status === 'done' ? 1 : current.progress }
-          : current,
-      )
+      if (latestJob) {
+        latestJob = { ...latestJob, status, error: data.error ?? null, progress: status === 'done' ? 1 : latestJob.progress }
+        setJob(latestJob)
+      }
+      latestProgress = null
       setProgress(null)
       close()
-      // The terminal event is deliberately small. Fetch the durable snapshot
-      // once more so final timestamps and per-stage timings are not lost.
-      void api.getJob(jobId).then((current) => {
-        if (!cancelled) setJob(current)
-      }).catch(() => undefined)
+      if (interval) clearInterval(interval)
+      reconcile(true)
     }
-
-    source.addEventListener('done', terminal('done'))
-    source.addEventListener('failed', terminal('failed'))
-    source.addEventListener('cancelled', terminal('cancelled'))
-
-    source.onerror = () => setConnected(false)
-
+    source.addEventListener('done', onTerminal('done'))
+    source.addEventListener('failed', onTerminal('failed'))
+    source.addEventListener('cancelled', onTerminal('cancelled'))
+    source.onerror = () => {
+      if (cancelled || terminal) return
+      setConnected(false)
+      setReconnecting(true)
+      reconcile()
+    }
     return () => {
       cancelled = true
-      clearInterval(reconcile)
+      clearInterval(interval)
+      if (activeRequest) {
+        clearTimeout(activeRequest.timeout)
+        activeRequest.controller.abort()
+      }
       source.close()
-      sourceRef.current = null
+      retryRef.current = () => {}
     }
   }, [jobId])
 
-  return { job, progress, connected, setJob }
+  return { job, progress, connected, loadState, reconnecting, retry: () => retryRef.current() }
 }

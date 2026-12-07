@@ -36,7 +36,12 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
   const [styles, setStyles] = useState<CaptionStyle[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [words, setWords] = useState<Word[]>([])
-  const [captionGroups, setCaptionGroups] = useState<Word[][] | undefined>()
+  const wordsRef = useRef<Word[]>([])
+  const savedWords = useRef<Word[]>([])
+  const dirtyRef = useRef(false)
+  const [transcript, setTranscript] = useState<{ key: string; status: 'loading' | 'error' | 'ready' }>({ key: '', status: 'loading' })
+  const [transcriptRetry, setTranscriptRetry] = useState(0)
+  const [captionPlan, setCaptionPlan] = useState<{ key: string; groups: Word[][] }>()
   const [cropPath, setCropPath] = useState<CropPath | null>(null)
   const [wordsDirty, setWordsDirty] = useState(false)
   const [savingWords, setSavingWords] = useState(false)
@@ -62,35 +67,28 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
   }, [blocker, batchRunning, exporting.size])
 
   useEffect(() => {
-    if (!wordsDirty && !batchRunning && exporting.size === 0) return
     const warn = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current && !savingWords && !batchRunning && exporting.size === 0) return
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [wordsDirty, batchRunning, exporting.size])
+  }, [savingWords, batchRunning, exporting.size])
 
   const requireSavedWords = () => {
-    if (!wordsDirty && !savingWords && !mutationLock.current && !exportLock.current) return true
+    if (!dirtyRef.current && !savingWords && !mutationLock.current && !exportLock.current) return true
     setError(new Error('Save or discard caption edits and wait for rendering before switching clips, trimming, or exporting.'))
     return false
   }
 
-  const discardWords = async () => {
+  const discardWords = () => {
     if (!selected || savingWords || mutationLock.current || exportLock.current) return
-    mutationLock.current = true
-    setSavingWords(true)
-    try {
-      setWords(await api.getClipWords(selected.id))
-      setWordsDirty(false)
-      setError(null)
-    } catch (err) {
-      setError(err as Error)
-    } finally {
-      mutationLock.current = false
-      setSavingWords(false)
-    }
+    wordsRef.current = savedWords.current
+    dirtyRef.current = false
+    setWords(savedWords.current)
+    setWordsDirty(false)
+    setError(null)
   }
 
   useEffect(() => {
@@ -112,6 +110,8 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
     () => clips.find((clip) => clip.id === selectedId) ?? null,
     [clips, selectedId],
   )
+  const transcriptKey = selected ? `${selected.id}:${selected.start_s}:${selected.end_s}` : ''
+  const transcriptReady = transcript.key === transcriptKey && transcript.status === 'ready'
 
   useEffect(() => { setRenderedPreview(null) },
     [selected?.id, selected?.start_s, selected?.end_s, selected?.ratio,
@@ -120,14 +120,24 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
   useEffect(() => {
     if (!selected) return
     let cancelled = false
+    const key = transcriptKey
+    setTranscript({ key, status: 'loading' })
+    dirtyRef.current = false
+    wordsRef.current = []
+    savedWords.current = []
     setWordsDirty(false)
     setWords([])
     api
       .getClipWords(selected.id)
-      .then((loaded) => { if (!cancelled) setWords(loaded) })
-      .catch(() => { if (!cancelled) setWords([]) })
+      .then((loaded) => { if (!cancelled) {
+        wordsRef.current = loaded
+        savedWords.current = loaded
+        setWords(loaded)
+        setTranscript({ key, status: 'ready' })
+      } })
+      .catch(() => { if (!cancelled) setTranscript({ key, status: 'error' }) })
     return () => { cancelled = true }
-  }, [selected?.id, selected?.start_s, selected?.end_s])
+  }, [transcriptKey, transcriptRetry])
 
   useEffect(() => {
     if (!selected) return
@@ -148,10 +158,10 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
 
   useEffect(() => {
     let cancelled = false
-    setCaptionGroups(undefined)
+    setCaptionPlan(undefined)
     if (!selected || wordsDirty || savingWords) return
     void api.getCaptionPlan(selected.id).then((plan) => {
-      if (!cancelled) setCaptionGroups(plan.groups)
+      if (!cancelled) setCaptionPlan({ key: transcriptKey, groups: plan.groups })
     }).catch(() => undefined)
     return () => { cancelled = true }
   }, [selected?.id, selected?.start_s, selected?.end_s, selected?.ratio,
@@ -188,11 +198,14 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
   }
 
   const saveWords = async () => {
-    if (!selected || savingWords || mutationLock.current || exportLock.current) return
+    if (!selected || !transcriptReady || savingWords || mutationLock.current || exportLock.current) return
     mutationLock.current = true
     setSavingWords(true)
     try {
-      patchClip(await api.patchCaptions(selected.id, { words }))
+      const submitted = wordsRef.current
+      patchClip(await api.patchCaptions(selected.id, { words: submitted }))
+      savedWords.current = submitted
+      dirtyRef.current = false
       setWordsDirty(false)
       setError(null)
     } catch (err) {
@@ -409,11 +422,11 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   src={renderedPreview?.id === selected.id ? renderedPreview.url : api.mediaUrl(jobId)}
                   startS={renderedPreview?.id === selected.id ? 0 : selected.start_s}
                   endS={renderedPreview?.id === selected.id ? selected.duration_s : selected.end_s}
-                  words={renderedPreview?.id === selected.id ? [] : words}
+                  words={renderedPreview?.id === selected.id || !transcriptReady ? [] : words}
                   style={renderedPreview?.id === selected.id ? undefined : activeStyle}
                   ratio={selected.ratio}
                   cropPath={renderedPreview?.id === selected.id ? null : cropPath}
-                  captionGroups={renderedPreview?.id === selected.id ? [] : captionGroups}
+                  captionGroups={renderedPreview?.id === selected.id || !transcriptReady ? [] : captionPlan?.key === transcriptKey ? captionPlan.groups : undefined}
                   layout={renderedPreview?.id === selected.id ? null : selected.layout}
                 />
                 <p className="text-xs text-ink-500">
@@ -429,7 +442,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                 <TrimBar
                   key={selected.id}
                   disabled={wordsDirty || savingWords || batchRunning || exporting.size > 0}
-                  words={words}
+                  words={transcriptReady ? words : []}
                   startS={selected.start_s}
                   endS={selected.end_s}
                   originalStart={selected.start_s}
@@ -456,17 +469,26 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   )}
                 </div>
 
-                <CaptionEditor
+                {!transcriptReady ? transcript.key === transcriptKey && transcript.status === 'error' ? (
+                  <div role="alert" className="text-sm text-ink-400">
+                    <p>Could not load the transcript.</p>
+                    <button className="btn btn-ghost mt-3" onClick={() => setTranscriptRetry((n) => n + 1)}>Retry transcript</button>
+                  </div>
+                ) : <p role="status" className="text-sm text-ink-500">Loading transcript…</p> : <CaptionEditor
+                  key={transcriptKey}
                     onDiscard={discardWords}
                   words={words}
                   onChange={(next) => {
+                    wordsRef.current = next
+                    const dirty = JSON.stringify(next) !== JSON.stringify(savedWords.current)
+                    dirtyRef.current = dirty
                     setWords(next)
-                    setWordsDirty(true)
+                    setWordsDirty(dirty)
                   }}
                   onSave={saveWords}
                   saving={savingWords || batchRunning || exporting.size > 0}
                   dirty={wordsDirty}
-                />
+                />}
 
                 <div>
                   <p className="eyebrow border-b border-ink-800 pb-2">Caption style</p>
