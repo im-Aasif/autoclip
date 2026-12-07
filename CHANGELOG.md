@@ -68,3 +68,6 @@ Each of these was found by running the thing, not by reading it:
   recover cleanly after an interruption.
 - Preserve rapid settings edits and restore the saved trim when a trim request
   is rejected.
+- Honor the saved SRT preference in browser exports and offer a subtitle
+  download when a sidecar exists. Report each batch export result and let
+  users retry only failed clips.

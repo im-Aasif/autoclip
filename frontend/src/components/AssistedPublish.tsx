@@ -53,6 +53,7 @@ export function AssistedPublish({ clips }: { clips: Clip[] }) {
         {choice && <>
           <video className="max-h-80 max-w-full" controls src={choice.record.download_url} />
           <a className="btn btn-ghost" href={choice.record.download_url} download>Download selected clip</a>
+          {choice.record.subtitle_download_url && <a className="btn btn-ghost" href={choice.record.subtitle_download_url} download>Download subtitles (.srt)</a>}
           <label className="block text-sm text-ink-200">Post caption and hashtags
             <textarea className="mt-2 block w-full bg-ink-850 p-3 text-ink-100" rows={4} value={draft.caption} onChange={(e) => update({ caption: e.target.value })} placeholder="Write your caption and hashtags" />
           </label>

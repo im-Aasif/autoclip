@@ -70,6 +70,7 @@ export interface ExportRecord {
   size_bytes: number
   created_at: string
   download_url: string
+  subtitle_download_url?: string | null
 }
 
 export type ClipStatus = 'candidate' | 'kept' | 'discarded' | 'exported'
@@ -327,10 +328,10 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  exportClip: (clipId: string, ratio: string, style: string, writeSrt = false) =>
+  exportClip: (clipId: string, ratio: string, style: string, writeSrt?: boolean) =>
     request<ExportRecord>(`/api/clips/${clipId}/export`, {
       method: 'POST',
-      body: JSON.stringify({ ratio, style, write_srt: writeSrt }),
+      body: JSON.stringify({ ratio, style, ...(writeSrt === undefined ? {} : { write_srt: writeSrt }) }),
     }),
 
   captionStyles: () => request<CaptionStyle[]>('/api/caption-styles'),
