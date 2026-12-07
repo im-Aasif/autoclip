@@ -25,6 +25,7 @@ export function Ingest() {
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const inFlight = useRef(false)
 
   useEffect(() => {
     api.listJobs(8).then(setJobs).catch(() => undefined)
@@ -34,6 +35,9 @@ export function Ingest() {
 
   const start = useCallback(
     async (kind: 'url' | 'file', run: () => Promise<{ id: string }>) => {
+      if (inFlight.current) return
+      inFlight.current = true
+      setDragging(false)
       setBusy(kind)
       setError(null)
       try {
@@ -43,6 +47,7 @@ export function Ingest() {
       } catch (err) {
         setError(err as Error)
       } finally {
+        inFlight.current = false
         setBusy(null)
       }
     },
@@ -139,26 +144,31 @@ export function Ingest() {
           <div
             onDragOver={(e) => {
               e.preventDefault()
-              setDragging(true)
+              if (!inFlight.current) setDragging(true)
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={(e) => {
               e.preventDefault()
               setDragging(false)
               const file = e.dataTransfer.files[0]
-              if (file) submitFile(file)
+              if (file && !inFlight.current) submitFile(file)
             }}
             className={[
-              'mt-3 flex min-h-52 cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-6 text-center transition-colors duration-200',
-              dragging
+              'mt-3 flex min-h-52 flex-col items-center justify-center gap-2 border border-dashed px-6 text-center transition-colors duration-200',
+              busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+              dragging && !busy
                 ? 'border-sodium-500 bg-sodium-700/10'
-                : 'border-ink-700 hover:border-ink-600',
+                : busy ? 'border-ink-700' : 'border-ink-700 hover:border-ink-600',
             ].join(' ')}
-            onClick={() => fileInput.current?.click()}
+            onClick={() => { if (!inFlight.current) fileInput.current?.click() }}
             role="button"
-            tabIndex={0}
+            aria-disabled={busy !== null}
+            tabIndex={busy ? -1 : 0}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') fileInput.current?.click()
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                if (!inFlight.current) fileInput.current?.click()
+              }
             }}
           >
             <span className="font-display text-2xl text-ink-200">
@@ -171,6 +181,7 @@ export function Ingest() {
             type="file"
             className="hidden"
             accept="video/*,audio/*"
+            disabled={busy !== null}
             onChange={(e) => {
               const file = e.target.files?.[0]
               if (file) submitFile(file)
@@ -179,6 +190,10 @@ export function Ingest() {
           />
         </section>
       </div>
+
+      <p className="sr-only" role="status">
+        {busy === 'url' ? 'Importing link and creating job.' : busy === 'file' ? 'Uploading file and creating job.' : ''}
+      </p>
 
       {error && (
         <div className="mt-10 max-w-3xl">

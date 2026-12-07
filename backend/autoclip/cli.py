@@ -445,7 +445,7 @@ def clip(
     if diarize:
         settings.whisper.diarization = True
     if centre_crop:
-        settings.export.__dict__["centre_crop"] = True
+        settings.export.centre_crop = True
 
     # --- ingest ---------------------------------------------------------
     try:
@@ -512,6 +512,10 @@ def clip(
 
     console.print()
     console.print(table)
+    persisted_job = store.get_job(job.id)
+    if persisted_job:
+        for warning in persisted_job.warnings:
+            console.print(f"[yellow]Warning:[/yellow] {warning}")
     console.print(f"\n[green]Exported to[/green] {paths.exports_dir() / job.id}")
 
 

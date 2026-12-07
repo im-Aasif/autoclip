@@ -7,9 +7,13 @@ jitter suppression, no interpolation across cuts, and correct crop geometry.
 from __future__ import annotations
 
 import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from autoclip.pipeline.reframe import croppath, smoothing
+from autoclip.pipeline import reframe
+from autoclip.pipeline.reframe import croppath, faces, smoothing
 from autoclip.pipeline.reframe.croppath import (
     CropKeyframe,
     CropSegment,
@@ -22,6 +26,7 @@ from autoclip.pipeline.reframe.croppath import (
 )
 from autoclip.pipeline.reframe.faces import FaceObservation
 from autoclip.pipeline.reframe.tracker import build_tracks
+from autoclip.pipeline.resources import PipelineCancelled
 
 
 class TestTargetCropSize:
@@ -74,6 +79,66 @@ class TestCentreCrop:
 
         assert path.segments[0].end_s == 42.5
         assert path.duration_s == 42.5
+
+
+def test_unavailable_faces_returns_warned_centre_path(monkeypatch) -> None:
+    monkeypatch.setattr(
+        reframe.ffmpeg, "probe", lambda _: SimpleNamespace(has_video=True, width=1920, height=1080)
+    )
+
+    def unavailable(*args, **kwargs):
+        raise reframe.FaceDetectionUnavailable("offline")
+
+    monkeypatch.setattr(reframe, "sample_faces", unavailable)
+    path = reframe.build_crop_path(Path("unused.mp4"), start_s=5, end_s=25)
+    assert path.segments[0].is_static
+    assert path.segments[0].keyframes[0].x == pytest.approx((1920 - 608) / 2)
+    assert path.duration_s == 20
+    assert path.warning == reframe.FACE_FALLBACK_WARNING
+
+
+def test_reframe_cancellation_is_not_a_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(
+        reframe.ffmpeg, "probe", lambda _: SimpleNamespace(has_video=True, width=1920, height=1080)
+    )
+
+    def cancel(*args, **kwargs):
+        raise PipelineCancelled("cancelled")
+
+    monkeypatch.setattr(reframe, "sample_faces", cancel)
+    with pytest.raises(PipelineCancelled):
+        reframe.build_crop_path(Path("unused.mp4"), start_s=0, end_s=20)
+
+
+@pytest.mark.parametrize("failure", ["download", "initialization"])
+def test_face_setup_failures_are_reported_as_unavailable(monkeypatch, failure) -> None:
+    from autoclip import models
+
+    def initialize(options):
+        raise RuntimeError("initialization failed")
+
+    vision = SimpleNamespace(
+        FaceLandmarker=SimpleNamespace(create_from_options=initialize),
+        FaceLandmarkerOptions=lambda **kwargs: None,
+        RunningMode=SimpleNamespace(VIDEO=1),
+    )
+    for name, module in {
+        "cv2": SimpleNamespace(),
+        "mediapipe": SimpleNamespace(),
+        "mediapipe.tasks": SimpleNamespace(),
+        "mediapipe.tasks.python": SimpleNamespace(BaseOptions=lambda **kwargs: None),
+        "mediapipe.tasks.python.vision": vision,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    def ensure(name):
+        if failure == "download":
+            raise models.ModelDownloadError("offline")
+        return Path("model.task")
+
+    monkeypatch.setattr(models, "ensure", ensure)
+    with pytest.raises(faces.FaceDetectionUnavailable):
+        faces.sample_faces(Path("unused.mp4"))
 
 
 class TestOneEuroFilter:

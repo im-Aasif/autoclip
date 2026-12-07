@@ -187,6 +187,27 @@ async def test_no_proposals_is_a_successful_empty_result(tmp_path) -> None:
     assert json.loads(path.read_text())["windows"][0]["status"] == "ok"
 
 
+@pytest.mark.parametrize("provider_name", ["ollama", "openai"])
+async def test_detection_windows_allow_requested_minimum(provider_name) -> None:
+    transcript = Transcript(words=[Word(f"word{i}", i / 3, (i + 1) / 3) for i in range(600)])
+    seen = []
+
+    async def propose(window, config):
+        seen.append(window)
+        return SimpleNamespace(clips=[])
+
+    provider = SimpleNamespace(name=provider_name, model="test", detect_highlights=propose)
+    await highlights.detect(
+        transcript, provider, DetectionConfig(min_duration_s=45, max_duration_s=60), job_id="test"
+    )
+    assert seen
+    assert seen[0].duration_s >= 45
+    if provider_name == "openai":
+        assert [(w.first_word, w.last_word) for w in seen] == [
+            (w.first_word, w.last_word) for w in highlights.build_windows(transcript)
+        ]
+
+
 async def test_rejected_candidates_return_empty_with_diagnostics(tmp_path) -> None:
     async def propose(*args):
         return SimpleNamespace(

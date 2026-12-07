@@ -190,6 +190,9 @@ Open http://localhost:8000 and leave the terminal running. If you used Ollama, s
 - **No usable provider or model:** Check the selected provider, model name, and API key in Settings. For Ollama, check that it is running and that `ollama list` includes the model. For a cloud provider, check account access and billing.
 - **YouTube download fails:** YouTube may require signed-in browser cookies. In **Settings â†’ Ingest**, choose the browser you are signed into and close that browser before retrying, because its cookie database may be locked. Alternatively, upload a local file you have permission to use.
 - **Captions are missing or FFmpeg reports `No such filter: ass`:** Run `doctor` and install a full FFmpeg build with libass, then reopen the terminal.
+- **Face tracking is unavailable:** AutoClip can still export using a centered crop.
+  To skip face tracking deliberately from the command line, run
+  `autoclip clip <source> --centre-crop`.
 - **GPU transcription reports missing CUDA libraries:** From the project folder on Windows, run `.\.venv\Scripts\python.exe -m pip install -e ".[gpu]"`, then run `doctor` again. On Linux use `.venv/bin/python -m pip install -e '.[gpu]'`. CPU processing is available but slower.
 - **Review playback has no sound:** Use **Test audio** under the player and check your browser and computer volume.
 

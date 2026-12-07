@@ -53,9 +53,13 @@ Ollama can perform highlight selection on your machine once its model is downloa
 
 Provider adapters give the rest of the app a common way to request and validate suggestions. Campaign requests to Ollama use a structured JSON schema; generic requests use JSON mode. Invalid responses can be retried with validation feedback. If some transcript windows fail but others produce candidates, the job records a warning about incomplete coverage; a successful analysis with no candidates can finish without clips.
 
+Ollama can use longer transcript windows for longer clips while keeping its local context allocation bounded. If the requested minimum cannot fit alongside the prompt, shorten the minimum or the campaign guidance, or choose another provider. Existing successful selections are reused on retry; create a new job to rerun highlight selection.
+
 ### Framing and facecam + gameplay
 
 The standard layout analyzes individual shots and calculates crop positions to keep relevant content in frame. A **crop** is the part of the original picture retained for the output. Shot boundaries are handled separately so the crop does not pan across an edit.
+
+If the face model cannot be downloaded or initialized, AutoClip uses a centered crop and warns that framing needs review. The CLI's `--centre-crop` option skips face tracking deliberately, and that choice is saved with the job for retries and later exports.
 
 For gameplay with a facecam, the review screen also offers **Facecam + gameplay**. You draw one region around the facecam and one around the gameplay, adjust the facecam panel height, and save the layout. The 9:16 preview and export use those regions throughout the clip. This layout is manual and static: it does not follow a moving or disappearing facecam. An embedded facecam may also appear in the gameplay region, and content hidden behind an overlay cannot be recovered. Captions are drawn over the composed video, so check the exported result. **Use standard layout** returns to automatic framing.
 

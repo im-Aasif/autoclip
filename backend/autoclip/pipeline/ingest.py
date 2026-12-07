@@ -124,37 +124,38 @@ def ingest_youtube(
         options["subtitlesformat"] = "json3"
 
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            metadata = ydl.extract_info(url, download=True)
-    except yt_dlp.utils.DownloadError as exc:
-        shutil.rmtree(target_dir, ignore_errors=True)
-        raise _translate_ytdlp_error(exc, settings) from exc
-    except Exception as exc:
-        shutil.rmtree(target_dir, ignore_errors=True)
-        raise IngestError(f"Could not download {url}: {exc}") from exc
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                metadata = ydl.extract_info(url, download=True)
+        except yt_dlp.utils.DownloadError as exc:
+            raise _translate_ytdlp_error(exc, settings) from exc
+        except Exception as exc:
+            raise IngestError(f"Could not download {url}: {exc}") from exc
 
-    downloaded = _find_downloaded_file(target_dir)
-    if downloaded is None:
+        downloaded = _find_downloaded_file(target_dir)
+        if downloaded is None:
+            raise IngestError("yt-dlp reported success but produced no media file.")
+
+        info = _probe_and_validate(downloaded)
+
+        return Source(
+            id=source_id,
+            type="youtube",
+            url=url,
+            path=str(downloaded),
+            filename=downloaded.name,
+            title=(metadata or {}).get("title") or downloaded.stem,
+            channel=(metadata or {}).get("uploader") or (metadata or {}).get("channel"),
+            duration_s=info.duration_s or float((metadata or {}).get("duration") or 0.0),
+            width=info.width,
+            height=info.height,
+            fps=info.fps,
+            has_audio=info.has_audio,
+            has_video=info.has_video,
+        )
+    except BaseException:
         shutil.rmtree(target_dir, ignore_errors=True)
-        raise IngestError("yt-dlp reported success but produced no media file.")
-
-    info = _probe_and_validate(downloaded)
-
-    return Source(
-        id=source_id,
-        type="youtube",
-        url=url,
-        path=str(downloaded),
-        filename=downloaded.name,
-        title=(metadata or {}).get("title") or downloaded.stem,
-        channel=(metadata or {}).get("uploader") or (metadata or {}).get("channel"),
-        duration_s=info.duration_s or float((metadata or {}).get("duration") or 0.0),
-        width=info.width,
-        height=info.height,
-        fps=info.fps,
-        has_audio=info.has_audio,
-        has_video=info.has_video,
-    )
+        raise
 
 
 def _translate_ytdlp_error(exc: Exception, settings: IngestSettings) -> IngestError:
