@@ -9,6 +9,7 @@ export URLs) that don't belong in storage.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -133,6 +134,13 @@ class WordOut(BaseModel):
     speaker: str | None = None
 
 
+def subtitle_path(export: models.Export) -> Path | None:
+    """Find the sidecar belonging to an existing exported video."""
+    video = Path(export.path)
+    sidecar = video.with_suffix(".srt")
+    return sidecar if video.is_file() and sidecar.is_file() else None
+
+
 class ExportOut(BaseModel):
     id: str
     clip_id: str
@@ -141,6 +149,7 @@ class ExportOut(BaseModel):
     size_bytes: int
     created_at: str
     download_url: str
+    subtitle_download_url: str | None = None
 
     @classmethod
     def of(cls, export: models.Export) -> ExportOut:
@@ -152,6 +161,9 @@ class ExportOut(BaseModel):
             size_bytes=export.size_bytes,
             created_at=export.created_at,
             download_url=f"/api/exports/{export.id}/download",
+            subtitle_download_url=(
+                f"/api/exports/{export.id}/subtitles" if subtitle_path(export) else None
+            ),
         )
 
 
@@ -232,7 +244,7 @@ class LayoutPatchIn(BaseModel):
 class ExportRequestIn(BaseModel):
     ratio: Literal["9:16", "1:1", "16:9"] = "9:16"
     style: str = "bold_pop"
-    write_srt: bool = False
+    write_srt: bool | None = None
 
 
 class CaptionStyleOut(BaseModel):

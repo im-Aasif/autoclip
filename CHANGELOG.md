@@ -74,3 +74,6 @@ Each of these was found by running the thing, not by reading it:
   context allocation. Serialize Ollama post suggestions with other GPU work.
 - Clean up failed media imports, preserve original upload filenames, and
   prevent the import screen from starting a second import while one is active.
+- Honor the saved SRT preference in browser exports and offer a subtitle
+  download when a sidecar exists. Report each batch export result and let
+  users retry only failed clips.

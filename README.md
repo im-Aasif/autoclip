@@ -162,6 +162,11 @@ Keys are stored in the operating system's keyring when available. If a keyring i
 5. Open a suggested clip to review it. Adjust the trim, captions, style, or aspect ratio as needed. For gameplay with a facecam, **Facecam + gameplay** lets you draw the two regions and save a split layout for the clip.
 6. Export and download the MP4 from the review screen. Watch the exported file before posting: AI picks, captions, framing, and campaign requirements need human review.
 
+To download captions separately, enable **Also write an .srt sidecar** in
+**Settings → Export** before rendering. If the clip has timed captions, its
+export will offer an SRT download alongside the MP4. **Export kept** reports
+the result for each clip and lets you retry only the failed ones.
+
 Campaign selection uses transcript text; it cannot confirm visual details or automatically verify publishing requirements. See [campaign documentation](docs/CAMPAIGNS.md) for details.
 
 ## Starting it again later

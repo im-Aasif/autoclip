@@ -372,6 +372,92 @@ class TestClips:
         assert Path(records[0].path).read_bytes() == b"bold_pop"
         assert Path(records[1].path).read_bytes() == b"clean_lower"
 
+    @pytest.mark.parametrize(
+        ("configured", "payload", "expected"),
+        [
+            (True, {}, True),
+            (False, {}, False),
+            (True, {"write_srt": None}, True),
+            (False, {"write_srt": None}, False),
+            (False, {"write_srt": True}, True),
+            (True, {"write_srt": False}, False),
+        ],
+    )
+    def test_subtitle_export_setting_and_download(
+        self, client, job_with_clips, monkeypatch, configured, payload, expected
+    ):
+        from autoclip.api import clips as module
+        from autoclip.pipeline.reframe.croppath import centre_crop
+        from autoclip.pipeline.runner import JobWorkspace
+        from autoclip.pipeline.transcript import Transcript, Word
+
+        clip = store.list_clips(job_with_clips.id)[0]
+        Transcript(words=[Word("Hello", 60, 61)] * 200).save(JobWorkspace(clip.job_id).transcript)
+        monkeypatch.setattr(module, "_crop_path_for", lambda *args: centre_crop(1920, 1080, 40))
+        subtitle = b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
+        observed = []
+
+        def render(request, *, settings, **kwargs):
+            observed.append(settings.write_srt)
+            request.destination.parent.mkdir(parents=True, exist_ok=True)
+            request.destination.write_bytes(b"mp4")
+            if settings.write_srt and request.words:
+                request.destination.with_suffix(".srt").write_bytes(subtitle)
+
+        monkeypatch.setattr(module.export_module, "export_clip", render)
+        updated = client.put("/api/settings", json={"export": {"write_srt": configured}})
+        assert updated.status_code == 200
+        response = client.post(f"/api/clips/{clip.id}/export", json=payload)
+        assert response.status_code == 201
+        assert observed == [expected]
+        assert client.get("/api/settings").json()["export"]["write_srt"] is configured
+
+        export = response.json()
+        url = f"/api/exports/{export['id']}/subtitles"
+        assert export["subtitle_download_url"] == (url if expected else None)
+        history = client.get(f"/api/clips/{clip.id}").json()["exports"]
+        assert next(item for item in history if item["id"] == export["id"])[
+            "subtitle_download_url"
+        ] == (url if expected else None)
+        download = client.get(url)
+        if expected:
+            assert download.status_code == 200
+            assert download.content == subtitle
+            assert download.headers["content-type"].startswith("application/x-subrip")
+            assert "attachment" in download.headers["content-disposition"]
+            assert ".srt" in download.headers["content-disposition"]
+        else:
+            assert download.status_code == 404
+        assert client.get("/api/exports/unknown/subtitles").status_code == 404
+
+    def test_missing_subtitle_sidecar_is_not_advertised(self, client, job_with_clips, monkeypatch):
+        from autoclip.api import clips as module
+        from autoclip.pipeline.reframe.croppath import centre_crop
+        from autoclip.pipeline.runner import JobWorkspace
+        from autoclip.pipeline.transcript import Transcript
+
+        clip = store.list_clips(job_with_clips.id)[0]
+        Transcript(words=[]).save(JobWorkspace(clip.job_id).transcript)
+        monkeypatch.setattr(module, "_crop_path_for", lambda *args: centre_crop(1920, 1080, 40))
+
+        def render(request, *, settings, **kwargs):
+            assert settings.write_srt is True
+            assert not request.words
+            request.destination.parent.mkdir(parents=True, exist_ok=True)
+            request.destination.write_bytes(b"mp4")
+
+        monkeypatch.setattr(module.export_module, "export_clip", render)
+        response = client.post(f"/api/clips/{clip.id}/export", json={"write_srt": True})
+        assert response.status_code == 201
+        export = response.json()
+        assert export["subtitle_download_url"] is None
+        assert client.get(f"/api/exports/{export['id']}/subtitles").status_code == 404
+        history = client.get(f"/api/clips/{clip.id}").json()["exports"]
+        assert (
+            next(item for item in history if item["id"] == export["id"])["subtitle_download_url"]
+            is None
+        )
+
     def test_trim_preserves_caption_edits_and_reconciles_the_range(
         self, client, job_with_clips, monkeypatch
     ):

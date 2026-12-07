@@ -34,6 +34,7 @@ from .schemas import (
     ExportRequestIn,
     LayoutPatchIn,
     WordOut,
+    subtitle_path,
 )
 
 log = logging.getLogger(__name__)
@@ -377,7 +378,8 @@ async def export_clip(clip_id: str, payload: ExportRequestIn) -> ExportOut:
     ]
 
     settings = load_settings()
-    settings.export.write_srt = payload.write_srt
+    if payload.write_srt is not None:
+        settings.export.write_srt = payload.write_srt
     edit = await asyncio.to_thread(store.get_clip_edit, clip_id)
     if edit and edit.layout and payload.ratio != "9:16":
         raise HTTPException(status_code=400, detail="Split layout requires 9:16 output.")
@@ -428,12 +430,12 @@ async def export_clip(clip_id: str, payload: ExportRequestIn) -> ExportOut:
         path=str(destination),
         ratio=payload.ratio,
         style=style.key,
-        size_bytes=destination.stat().st_size,
+        size_bytes=(await asyncio.to_thread(destination.stat)).st_size,
     )
     await asyncio.to_thread(store.create_export, record)
     await asyncio.to_thread(store.update_clip, clip_id, status="exported")
 
-    return ExportOut.of(record)
+    return await asyncio.to_thread(ExportOut.of, record)
 
 
 @router.get("/exports/{export_id}/download")
@@ -447,6 +449,17 @@ async def download_export(export_id: str) -> FileResponse:
         raise HTTPException(status_code=410, detail="The exported file has been moved or deleted.")
 
     return FileResponse(path, media_type="video/mp4", filename=path.name)
+
+
+@router.get("/exports/{export_id}/subtitles")
+async def download_subtitles(export_id: str) -> FileResponse:
+    record = await asyncio.to_thread(store.get_export, export_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Export not found.")
+    path = await asyncio.to_thread(subtitle_path, record)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Export subtitles not found.")
+    return FileResponse(path, media_type="application/x-subrip", filename=path.name)
 
 
 @router.get("/jobs/{job_id}/media")
