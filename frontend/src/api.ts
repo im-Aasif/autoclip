@@ -184,6 +184,15 @@ export interface Settings {
   keys_present: Record<string, boolean>
 }
 
+export type SettingsPatch = {
+  active_provider?: string
+  providers?: Record<string, Partial<Settings['providers'][string]>>
+  whisper?: Partial<Settings['whisper']>
+  clips?: Partial<Settings['clips']>
+  ingest?: Partial<Settings['ingest']>
+  export?: Partial<Settings['export']>
+}
+
 export interface SystemStatus {
   ready: boolean
   python_version: string
@@ -328,7 +337,7 @@ export const api = {
   providerStatus: () => request<ProviderStatus[]>('/api/providers/status'),
 
   getSettings: () => request<Settings>('/api/settings'),
-  putSettings: (patch: Partial<Settings>) =>
+  putSettings: (patch: SettingsPatch) =>
     request<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
 
   putSecret: (key: string, value: string) =>

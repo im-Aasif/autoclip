@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 
 from .base import DetectionConfig, LLMProvider, ProviderError, ProviderStatus
@@ -51,21 +52,23 @@ class AnthropicProvider(LLMProvider):
             message = await client.messages.create(
                 model=self.model,
                 max_tokens=4096,
-                temperature=config.temperature,
                 system=system,
-                messages=[
-                    {"role": "user", "content": user},
-                    # Prefilling the assistant turn with an opening brace is the
-                    # cheapest way to stop Claude prepending a sentence of prose.
-                    {"role": "assistant", "content": "{"},
-                ],
+                messages=[{"role": "user", "content": user}],
             )
         except Exception as exc:
             raise _translate(exc, self.name, self.model) from exc
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    result = close()
+                    if inspect.isawaitable(result):
+                        await result
+                except Exception:
+                    log.warning("Could not close Anthropic client", exc_info=True)
 
         text = "".join(block.text for block in message.content if hasattr(block, "text"))
-        # Put back the brace we prefilled.
-        return "{" + text
+        return text
 
     async def health_check(self) -> ProviderStatus:
         if not self.api_key:

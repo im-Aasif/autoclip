@@ -33,7 +33,7 @@ def source_key(source) -> str:
 def crop_key(source_identity: str, transcript, config, start: float, end: float) -> str:
     return fingerprint(
         [
-            "crop-v2",
+            "crop-v3-display-geometry",
             source_identity,
             asdict(transcript) if transcript else None,
             asdict(config),

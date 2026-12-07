@@ -26,6 +26,67 @@ def test_candidate_response_requires_clips_field():
 VALID = '{"clips":[{"start_word_index":10,"end_word_index":50,"title":"T","score":80}]}'
 
 
+async def test_sonnet_5_uses_user_final_message_and_parses_full_envelope(monkeypatch, window):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from autoclip.providers.anthropic_provider import AnthropicProvider
+
+    create = AsyncMock(return_value=SimpleNamespace(content=[SimpleNamespace(text=VALID)]))
+    provider = AnthropicProvider("claude-sonnet-5", api_key="test")
+    monkeypatch.setattr(
+        provider, "_client", lambda: SimpleNamespace(messages=SimpleNamespace(create=create))
+    )
+    result = await provider.detect_highlights(window, DetectionConfig())
+    assert result.clips[0].title == "T"
+    create.assert_awaited_once()
+    request = create.await_args.kwargs
+    assert request["messages"][-1]["role"] == "user"
+    assert all(message["role"] != "assistant" for message in request["messages"])
+    assert "temperature" not in request
+
+
+@pytest.mark.parametrize(
+    "selected,actions,available",
+    [
+        ("default", ["generateContent"], True),
+        ("missing", ["generateContent"], False),
+        ("default", ["embedContent"], False),
+        ("default", None, True),
+    ],
+)
+async def test_gemini_health_checks_selected_model_without_generation(
+    monkeypatch, selected, actions, available
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from autoclip.providers.gemini_provider import DEFAULT_MODEL, GeminiProvider
+
+    provider = GeminiProvider("" if selected == "default" else "missing", api_key="test")
+    generate = Mock(side_effect=AssertionError("health must not generate"))
+    models = SimpleNamespace(
+        list=lambda: [SimpleNamespace(name=f"models/{DEFAULT_MODEL}", supported_actions=actions)],
+        generate_content=generate,
+    )
+    monkeypatch.setattr(provider, "_client", lambda: SimpleNamespace(models=models))
+    status = await provider.health_check()
+    assert status.available is available
+    assert "authenticated" in status.detail.lower()
+    if available:
+        assert "generation not tested" in status.detail
+    else:
+        assert "unavailable" in status.detail.lower()
+    generate.assert_not_called()
+
+
+def test_gemini_default_matches_settings_and_supported_current_model():
+    from autoclip.config import Settings
+    from autoclip.providers.gemini_provider import GeminiProvider
+
+    assert Settings().provider("gemini").model == GeminiProvider().model == "gemini-3.1-flash-lite"
+
+
 async def test_anthropic_health_check_only_retrieves_model_metadata(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock

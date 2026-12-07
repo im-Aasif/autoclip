@@ -19,6 +19,8 @@ uv.lock
 node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/playwright-report/
+frontend/test-results/
 *.local
 
 # Built frontend, emitted into the Python package by `npm run build`.

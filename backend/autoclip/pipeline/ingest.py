@@ -167,7 +167,7 @@ def _translate_ytdlp_error(exc: Exception, settings: IngestSettings) -> IngestEr
             "YouTube did not expose a downloadable format matching the selection.",
             hint=(
                 "Check that Node.js is on PATH and install the matching local challenge "
-                'solver with `uv sync --extra gpu --extra dev`. '
+                "solver with `uv sync --extra gpu --extra dev`. "
                 "If this persists with browser cookies enabled, try setting "
                 "Settings > Ingest > YouTube cookies from to None for a public video. "
                 "The signed-in session may expose different formats.\n\n"

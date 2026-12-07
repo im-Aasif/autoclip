@@ -39,6 +39,9 @@ ProviderName = Literal["anthropic", "openai", "gemini", "ollama"]
 #: Providers that authenticate with an API key. Ollama runs locally and needs none.
 KEYED_PROVIDERS: tuple[str, ...] = ("anthropic", "openai", "gemini")
 
+# Shared with the Gemini adapter; keep persisted defaults and runtime fallback aligned.
+GEMINI_DEFAULT_MODEL = "gemini-3.1-flash-lite"
+
 #: Extra secrets that aren't tied to a provider.
 HF_TOKEN_KEY = "huggingface_token"
 
@@ -119,7 +122,7 @@ class Settings(BaseModel):
         default_factory=lambda: {
             "anthropic": ProviderSettings(model="claude-sonnet-5"),
             "openai": ProviderSettings(model="gpt-6.2-sol"),
-            "gemini": ProviderSettings(model="gemini-2.0-flash"),
+            "gemini": ProviderSettings(model=GEMINI_DEFAULT_MODEL),
             "ollama": ProviderSettings(model="", base_url="http://localhost:11434"),
         }
     )

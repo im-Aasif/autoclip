@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-import { api, type ProviderStatus, type Settings as SettingsData, type SystemStatus } from '../api'
+import { api, type ProviderStatus, type Settings as SettingsData, type SettingsPatch, type SystemStatus } from '../api'
 import { ErrorNote } from '../components/ErrorNote'
 
 const SECRET_LABELS: Record<string, string> = {
@@ -10,33 +10,105 @@ const SECRET_LABELS: Record<string, string> = {
   huggingface_token: 'HuggingFace token',
 }
 
+// Settings requests must retain their ordering even if the page is remounted.
+let settingsQueue: Promise<void> = Promise.resolve()
+function enqueueSettings(task: () => Promise<void>) {
+  settingsQueue = settingsQueue.then(task, task)
+}
+
+function mergeSettings(base: SettingsData, patch: SettingsPatch): SettingsData {
+  const providers = { ...base.providers }
+  for (const [name, value] of Object.entries(patch.providers ?? {})) {
+    providers[name] = { ...providers[name], ...value }
+  }
+  return {
+    ...base, ...patch, providers,
+    whisper: { ...base.whisper, ...patch.whisper },
+    clips: { ...base.clips, ...patch.clips },
+    ingest: { ...base.ingest, ...patch.ingest },
+    export: { ...base.export, ...patch.export },
+  }
+}
+
 export function Settings() {
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [providers, setProviders] = useState<ProviderStatus[]>([])
   const [system, setSystem] = useState<SystemStatus | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [saved, setSaved] = useState(false)
+  const confirmed = useRef<SettingsData | null>(null)
+  const pending = useRef<{ id: number; patch: SettingsPatch }[]>([])
+  const nextId = useRef(0)
+  const loadVersion = useRef(0)
+  const providerVersion = useRef(0)
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  const refreshProviders = () => {
+    const version = ++providerVersion.current
+    void api.providerStatus().then((result) => {
+      if (mounted.current && version === providerVersion.current) setProviders(result)
+    }).catch(() => undefined)
+  }
+
+  const renderSettings = () => {
+    if (mounted.current && confirmed.current) setSettings(pending.current.reduce(
+      (value, item) => mergeSettings(value, item.patch), confirmed.current,
+    ))
+  }
 
   const reload = () => {
-    void api.getSettings().then(setSettings).catch((e) => setError(e as Error))
-    void api.providerStatus().then(setProviders).catch(() => undefined)
-    void api.system().then(setSystem).catch(() => undefined)
+    if (!mounted.current) return
+    const version = ++loadVersion.current
+    enqueueSettings(async () => {
+      try {
+        const result = await api.getSettings()
+        if (!mounted.current || version !== loadVersion.current) return
+        if (!confirmed.current) setError(null)
+        confirmed.current = result
+        renderSettings()
+        refreshProviders()
+      } catch (e) {
+        if (mounted.current && version === loadVersion.current) setError(e as Error)
+      }
+    })
+    void api.system().then((result) => { if (mounted.current) setSystem(result) }).catch(() => undefined)
   }
 
   useEffect(reload, [])
 
-  const patch = async (update: Partial<SettingsData>) => {
+  const patch = (update: SettingsPatch) => {
     setError(null)
-    try {
-      setSettings(await api.putSettings(update))
-      setSaved(true)
-      setTimeout(() => setSaved(false), 1600)
-    } catch (err) {
-      setError(err as Error)
-    }
+    setSaved(false)
+    const id = ++nextId.current
+    pending.current.push({ id, patch: update })
+    renderSettings()
+    enqueueSettings(async () => {
+      try {
+        confirmed.current = await api.putSettings(update)
+        if (mounted.current && update.providers && Object.values(update.providers).some(
+          (provider) => 'model' in provider || 'base_url' in provider,
+        )) refreshProviders()
+        if (mounted.current && pending.current.length === 1) {
+          setSaved(true)
+          setTimeout(() => { if (mounted.current && nextId.current === id) setSaved(false) }, 1600)
+        }
+      } catch (err) {
+        if (mounted.current) setError(err as Error)
+      } finally {
+        pending.current = pending.current.filter((item) => item.id !== id)
+        renderSettings()
+      }
+    })
   }
 
-  if (!settings) return <p className="pt-24 text-sm text-ink-500">Loading…</p>
+  if (!settings) return error
+    ? <div className="pt-24"><ErrorNote error={error} /><button className="btn btn-ghost mt-4" onClick={reload}>Retry</button></div>
+    : <p className="pt-24 text-sm text-ink-500">Loading…</p>
 
   return (
     <div className="max-w-4xl pt-14">
@@ -107,7 +179,6 @@ export function Settings() {
               patch({
                 providers: {
                   [settings.active_provider]: {
-                    ...settings.providers[settings.active_provider],
                     model: value,
                   },
                 },
@@ -127,7 +198,6 @@ export function Settings() {
               patch({
                 providers: {
                   [settings.active_provider]: {
-                    ...settings.providers[settings.active_provider],
                     base_url: value || null,
                   },
                 },
@@ -146,7 +216,7 @@ export function Settings() {
               label={label}
               present={settings.keys_present[key] ?? false}
               onChanged={reload}
-              onError={setError}
+              onError={(err) => { if (mounted.current) setError(err) }}
             />
           ))}
         </div>
@@ -157,7 +227,7 @@ export function Settings() {
           <Select
             label="Whisper model"
             value={settings.whisper.model}
-            onChange={(value) => patch({ whisper: { ...settings.whisper, model: value } })}
+            onChange={(value) => patch({ whisper: { model: value } })}
             options={['tiny', 'base', 'small', 'medium', 'large-v3']}
           />
           <Field
@@ -165,7 +235,7 @@ export function Settings() {
             hint="Leave empty to detect automatically."
             value={settings.whisper.language}
             placeholder="auto"
-            onCommit={(value) => patch({ whisper: { ...settings.whisper, language: value } })}
+            onCommit={(value) => patch({ whisper: { language: value } })}
           />
         </div>
 
@@ -175,7 +245,7 @@ export function Settings() {
             checked={settings.whisper.diarization}
             disabled={!system?.diarization_available}
             onChange={(e) =>
-              patch({ whisper: { ...settings.whisper, diarization: e.target.checked } })
+              patch({ whisper: { diarization: e.target.checked } })
             }
             className="mt-0.5 size-4 accent-sodium-500"
           />
@@ -196,17 +266,17 @@ export function Settings() {
           <NumberField
             label="Min length (s)"
             value={settings.clips.min_duration_s}
-            onCommit={(value) => patch({ clips: { ...settings.clips, min_duration_s: value } })}
+            onCommit={(value) => patch({ clips: { min_duration_s: value } })}
           />
           <NumberField
             label="Max length (s)"
             value={settings.clips.max_duration_s}
-            onCommit={(value) => patch({ clips: { ...settings.clips, max_duration_s: value } })}
+            onCommit={(value) => patch({ clips: { max_duration_s: value } })}
           />
           <NumberField
             label="Max clips"
             value={settings.clips.max_clips}
-            onCommit={(value) => patch({ clips: { ...settings.clips, max_clips: value } })}
+            onCommit={(value) => patch({ clips: { max_clips: value } })}
           />
         </div>
       </Section>
@@ -218,7 +288,7 @@ export function Settings() {
             hint="YouTube blocks most anonymous downloads. Sign in in that browser and close it before downloading."
             value={settings.ingest.cookies_from_browser}
             onChange={(value) =>
-              patch({ ingest: { ...settings.ingest, cookies_from_browser: value } })
+              patch({ ingest: { cookies_from_browser: value } })
             }
             options={['', 'chrome', 'firefox', 'edge', 'brave', 'chromium', 'safari']}
             labels={{ '': 'None' }}
@@ -231,31 +301,31 @@ export function Settings() {
           <Select
             label="Default ratio"
             value={settings.export.ratio}
-            onChange={(value) => patch({ export: { ...settings.export, ratio: value } })}
+            onChange={(value) => patch({ export: { ratio: value } })}
             options={['9:16', '1:1', '16:9']}
           />
           <NumberField
             label="Loudness target (LUFS)"
             value={settings.export.loudness_lufs}
-            onCommit={(value) => patch({ export: { ...settings.export, loudness_lufs: value } })}
+            onCommit={(value) => patch({ export: { loudness_lufs: value } })}
           />
           <NumberField
             label="Output frame rate"
             value={settings.export.output_fps}
-            onCommit={(value) => patch({ export: { ...settings.export, output_fps: value } })}
+            onCommit={(value) => patch({ export: { output_fps: value } })}
           />
           <NumberField
             label="Video target (Mbps)"
             value={settings.export.video_bitrate_mbps}
             onCommit={(value) =>
-              patch({ export: { ...settings.export, video_bitrate_mbps: value } })
+              patch({ export: { video_bitrate_mbps: value } })
             }
           />
           <NumberField
             label="Video ceiling (Mbps)"
             value={settings.export.video_max_bitrate_mbps}
             onCommit={(value) =>
-              patch({ export: { ...settings.export, video_max_bitrate_mbps: value } })
+              patch({ export: { video_max_bitrate_mbps: value } })
             }
           />
         </div>
@@ -266,7 +336,7 @@ export function Settings() {
             checked={settings.export.prefer_hardware_encoder}
             onChange={(e) =>
               patch({
-                export: { ...settings.export, prefer_hardware_encoder: e.target.checked },
+                export: { prefer_hardware_encoder: e.target.checked },
               })
             }
             className="mt-0.5 size-4 accent-sodium-500"
@@ -286,7 +356,7 @@ export function Settings() {
           <input
             type="checkbox"
             checked={settings.export.write_srt}
-            onChange={(e) => patch({ export: { ...settings.export, write_srt: e.target.checked } })}
+            onChange={(e) => patch({ export: { write_srt: e.target.checked } })}
             className="size-4 accent-sodium-500"
           />
           Also write an .srt sidecar

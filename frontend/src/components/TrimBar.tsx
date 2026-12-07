@@ -16,19 +16,37 @@ export function TrimBar({
   originalStart,
   originalEnd,
   onCommit,
+  disabled = false,
 }: {
   words: Word[]
   startS: number
   endS: number
   originalStart: number
   originalEnd: number
-  onCommit: (start: number, end: number) => void
+  onCommit: (start: number, end: number) => Promise<boolean>
+  disabled?: boolean
 }) {
   const track = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState<'start' | 'end' | null>(null)
   const [local, setLocal] = useState<{ start: number; end: number }>({ start: startS, end: endS })
+  const localRef = useRef(local)
+  const savedRef = useRef({ start: startS, end: endS })
+  const active = useRef(true)
+  const committing = useRef(false)
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
 
-  useEffect(() => setLocal({ start: startS, end: endS }), [startS, endS])
+  useEffect(() => {
+    savedRef.current = { start: startS, end: endS }
+    if (!committing.current) {
+      localRef.current = savedRef.current
+      setLocal(savedRef.current)
+    }
+  }, [startS, endS, pending])
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
 
   // Padding either side so a trim can be widened as well as tightened.
   const windowStart = originalStart - 5
@@ -55,43 +73,69 @@ export function TrimBar({
 
   useEffect(() => {
     if (!dragging) return
+    if (disabled) {
+      localRef.current = savedRef.current
+      setLocal(savedRef.current)
+      setDragging(null)
+      return
+    }
 
     const move = (event: PointerEvent) => {
       const rect = track.current?.getBoundingClientRect()
       if (!rect) return
       const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
       const time = toTime(fraction)
-      setLocal((current) =>
-        dragging === 'start'
+      const current = localRef.current
+      const next = dragging === 'start'
           ? { ...current, start: Math.min(time, current.end - 1) }
-          : { ...current, end: Math.max(time, current.start + 1) },
-      )
+          : { ...current, end: Math.max(time, current.start + 1) }
+      localRef.current = next
+      setLocal(next)
     }
 
     const release = () => {
-      setLocal((current) => {
-        const snapped = {
-          start: snap(current.start, 'start'),
-          end: snap(current.end, 'end'),
-        }
-        if (
-          Math.abs(snapped.start - startS) > 0.01 ||
-          Math.abs(snapped.end - endS) > 0.01
-        ) {
-          onCommit(snapped.start, snapped.end)
-        }
-        return snapped
+      const current = localRef.current
+      const snapped = {
+        start: snap(current.start, 'start'),
+        end: snap(current.end, 'end'),
+      }
+      localRef.current = snapped
+      setLocal(snapped)
+      setDragging(null)
+      if (Math.abs(snapped.start - savedRef.current.start) <= 0.01 &&
+          Math.abs(snapped.end - savedRef.current.end) <= 0.01) return
+      committing.current = true
+      setPending(true)
+      setFailed(false)
+      void Promise.resolve().then(() => onCommit(snapped.start, snapped.end)).then((success) => {
+        if (!active.current) return
+        if (!success) throw new Error('Trim was not saved')
+      }).catch(() => {
+        if (!active.current) return
+        localRef.current = savedRef.current
+        setLocal(savedRef.current)
+        setFailed(true)
+      }).finally(() => {
+        if (!active.current) return
+        committing.current = false
+        setPending(false)
       })
+    }
+    const cancel = () => {
+      localRef.current = savedRef.current
+      setLocal(savedRef.current)
       setDragging(null)
     }
 
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', release, { once: true })
+    window.addEventListener('pointercancel', cancel, { once: true })
     return () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', cancel)
     }
-  }, [dragging, snap, onCommit, startS, endS])
+  }, [dragging, snap, onCommit, startS, endS, disabled])
 
   const left = toFraction(local.start)
   const right = toFraction(local.end)
@@ -125,9 +169,12 @@ export function TrimBar({
           style={{ left: `${left * 100}%`, right: `${(1 - right) * 100}%` }}
         />
 
-        <Handle position={left} edge="start" onGrab={() => setDragging('start')} />
-        <Handle position={right} edge="end" onGrab={() => setDragging('end')} />
+        <Handle position={left} edge="start" disabled={disabled || pending} onGrab={() => setDragging('start')} />
+        <Handle position={right} edge="end" disabled={disabled || pending} onGrab={() => setDragging('end')} />
       </div>
+      {pending && <p role="status" className="mt-2 text-xs text-ink-400">Saving trim…</p>}
+      {failed && <p role="alert" className="mt-2 text-xs text-signal-bad">Trim was not saved. Restored the last saved trim.</p>}
+      {disabled && !pending && <p className="mt-2 text-xs text-ink-500">Save or discard caption edits and wait for the current operation before trimming.</p>}
     </div>
   )
 }
@@ -136,13 +183,17 @@ function Handle({
   position,
   edge,
   onGrab,
+  disabled,
 }: {
   position: number
   edge: 'start' | 'end'
   onGrab: () => void
+  disabled: boolean
 }) {
   return (
     <button
+      type="button"
+      disabled={disabled}
       onPointerDown={(e) => {
         e.preventDefault()
         onGrab()

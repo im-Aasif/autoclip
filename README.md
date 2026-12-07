@@ -147,6 +147,10 @@ AutoClip needs a language model to select highlights. In the app, open **Setting
 
 - **Cloud provider:** Choose Anthropic, OpenAI, Gemini, or an OpenAI-compatible endpoint in Settings. Add your provider's API key under **Keys**, select the provider, and enter a model name available to your account. Settings save automatically. You must obtain a key from the provider, and usage may cost money. A provider's default model name may need changing if your account cannot access it.
 
+If you previously selected `gemini-2.0-flash`, switch to a current Gemini model
+such as `gemini-3.1-flash-lite`. Create a new job after changing models: retries
+use the original job's saved model settings.
+
 Keys are stored in the operating system's keyring when available. If a keyring is unavailable, AutoClip falls back to a local file and reports that in the app and `doctor`. Never share your API key. The Whisper transcription model is separate from the highlight-selection model.
 
 ## Make your first clip
