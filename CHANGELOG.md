@@ -79,3 +79,4 @@ Each of these was found by running the thing, not by reading it:
   users retry only failed clips.
 - Protect unsaved campaign drafts and active caption edits. Show retry options
   when job progress or clip transcripts cannot be loaded.
+- Make trim handles operable by keyboard and reveal clip actions on focus.

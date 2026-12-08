@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { formatTimecode, type Word } from '../api'
 
@@ -15,6 +15,7 @@ export function TrimBar({
   endS,
   originalStart,
   originalEnd,
+  sourceDuration,
   onCommit,
   disabled = false,
 }: {
@@ -23,10 +24,12 @@ export function TrimBar({
   endS: number
   originalStart: number
   originalEnd: number
-  onCommit: (start: number, end: number) => Promise<boolean>
+  sourceDuration?: number
+  onCommit: (start: number, end: number) => Promise<{ start: number; end: number } | boolean>
   disabled?: boolean
 }) {
   const track = useRef<HTMLDivElement>(null)
+  const helpId = useId()
   const [dragging, setDragging] = useState<'start' | 'end' | null>(null)
   const [local, setLocal] = useState<{ start: number; end: number }>({ start: startS, end: endS })
   const localRef = useRef(local)
@@ -37,20 +40,23 @@ export function TrimBar({
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    savedRef.current = { start: startS, end: endS }
     if (!committing.current) {
+      savedRef.current = { start: startS, end: endS }
       localRef.current = savedRef.current
       setLocal(savedRef.current)
     }
-  }, [startS, endS, pending])
+  }, [startS, endS])
   useEffect(() => {
     active.current = true
     return () => { active.current = false }
   }, [])
 
-  // Padding either side so a trim can be widened as well as tightened.
-  const windowStart = originalStart - 5
-  const windowEnd = originalEnd + 5
+  // Keep the track focused around the original clip for precise pointer edits.
+  const windowStart = Math.max(0, Math.min(originalStart - 5, startS))
+  const upperBound = sourceDuration != null && Number.isFinite(sourceDuration)
+    ? sourceDuration
+    : Math.max(originalEnd + 5, endS)
+  const windowEnd = Math.min(upperBound, Math.max(originalEnd + 5, endS))
   const span = Math.max(0.1, windowEnd - windowStart)
 
   const toFraction = (t: number) => (t - windowStart) / span
@@ -71,6 +77,47 @@ export function TrimBar({
     [words],
   )
 
+  const commit = (next: { start: number; end: number }) => {
+    if (committing.current) return
+    committing.current = true
+    setPending(true)
+    setFailed(false)
+    void Promise.resolve().then(() => onCommit(next.start, next.end)).then((result) => {
+      if (!result) throw new Error('Trim was not saved')
+      savedRef.current = typeof result === 'object' ? result : next
+      if (active.current) {
+        localRef.current = savedRef.current
+        setLocal(savedRef.current)
+      }
+    }).catch(() => {
+      if (active.current) {
+        localRef.current = savedRef.current
+        setLocal(savedRef.current)
+        setFailed(true)
+      }
+    }).finally(() => {
+      committing.current = false
+      if (active.current) setPending(false)
+    })
+  }
+
+  const adjust = (edge: 'start' | 'end', key: string) => {
+    if (disabled || committing.current || dragging) return
+    const current = localRef.current
+    const min = edge === 'start' ? windowStart : current.start + 1
+    const max = edge === 'start' ? current.end - 1 : windowEnd
+    const delta = key === 'ArrowLeft' || key === 'ArrowDown' ? -0.1
+      : key === 'ArrowRight' || key === 'ArrowUp' ? 0.1
+      : key === 'PageDown' ? -1 : key === 'PageUp' ? 1 : 0
+    const value = key === 'Home' ? min : key === 'End' ? max : current[edge] + delta
+    const bounded = Math.min(max, Math.max(min, Math.round(value * 1000) / 1000))
+    if (bounded === current[edge]) return
+    const next = { ...current, [edge]: bounded }
+    localRef.current = next
+    setLocal(next)
+    commit(next)
+  }
+
   useEffect(() => {
     if (!dragging) return
     if (disabled) {
@@ -87,39 +134,23 @@ export function TrimBar({
       const time = toTime(fraction)
       const current = localRef.current
       const next = dragging === 'start'
-          ? { ...current, start: Math.min(time, current.end - 1) }
-          : { ...current, end: Math.max(time, current.start + 1) }
+          ? { ...current, start: Math.max(windowStart, Math.min(time, current.end - 1)) }
+          : { ...current, end: Math.min(windowEnd, Math.max(time, current.start + 1)) }
       localRef.current = next
       setLocal(next)
     }
 
     const release = () => {
       const current = localRef.current
-      const snapped = {
-        start: snap(current.start, 'start'),
-        end: snap(current.end, 'end'),
-      }
+      const snapped = dragging === 'start'
+        ? { ...current, start: Math.max(windowStart, Math.min(snap(current.start, 'start'), current.end - 1)) }
+        : { ...current, end: Math.min(windowEnd, Math.max(snap(current.end, 'end'), current.start + 1)) }
       localRef.current = snapped
       setLocal(snapped)
       setDragging(null)
       if (Math.abs(snapped.start - savedRef.current.start) <= 0.01 &&
           Math.abs(snapped.end - savedRef.current.end) <= 0.01) return
-      committing.current = true
-      setPending(true)
-      setFailed(false)
-      void Promise.resolve().then(() => onCommit(snapped.start, snapped.end)).then((success) => {
-        if (!active.current) return
-        if (!success) throw new Error('Trim was not saved')
-      }).catch(() => {
-        if (!active.current) return
-        localRef.current = savedRef.current
-        setLocal(savedRef.current)
-        setFailed(true)
-      }).finally(() => {
-        if (!active.current) return
-        committing.current = false
-        setPending(false)
-      })
+      commit(snapped)
     }
     const cancel = () => {
       localRef.current = savedRef.current
@@ -135,7 +166,7 @@ export function TrimBar({
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', cancel)
     }
-  }, [dragging, snap, onCommit, startS, endS, disabled])
+  }, [dragging, snap, onCommit, startS, endS, disabled, windowStart, windowEnd])
 
   const left = toFraction(local.start)
   const right = toFraction(local.end)
@@ -169,9 +200,10 @@ export function TrimBar({
           style={{ left: `${left * 100}%`, right: `${(1 - right) * 100}%` }}
         />
 
-        <Handle position={left} edge="start" disabled={disabled || pending} onGrab={() => setDragging('start')} />
-        <Handle position={right} edge="end" disabled={disabled || pending} onGrab={() => setDragging('end')} />
+        <Handle position={left} edge="start" value={local.start} min={windowStart} max={local.end - 1} helpId={helpId} disabled={disabled || pending} onGrab={() => setDragging('start')} onAdjust={adjust} />
+        <Handle position={right} edge="end" value={local.end} min={local.start + 1} max={windowEnd} helpId={helpId} disabled={disabled || pending} onGrab={() => setDragging('end')} onAdjust={adjust} />
       </div>
+      <p id={helpId} className="mt-2 text-xs text-ink-400">Use arrow keys to adjust by 0.1 seconds, Page Up or Down by 1 second, or Home and End for the limits.</p>
       {pending && <p role="status" className="mt-2 text-xs text-ink-400">Saving trim…</p>}
       {failed && <p role="alert" className="mt-2 text-xs text-signal-bad">Trim was not saved. Restored the last saved trim.</p>}
       {disabled && !pending && <p className="mt-2 text-xs text-ink-500">Save or discard caption edits and wait for the current operation before trimming.</p>}
@@ -184,22 +216,44 @@ function Handle({
   edge,
   onGrab,
   disabled,
+  value,
+  min,
+  max,
+  onAdjust,
+  helpId,
 }: {
   position: number
   edge: 'start' | 'end'
   onGrab: () => void
   disabled: boolean
+  value: number
+  min: number
+  max: number
+  onAdjust: (edge: 'start' | 'end', key: string) => void
+  helpId: string
 }) {
   return (
     <button
       type="button"
-      disabled={disabled}
+      role="slider"
+      aria-disabled={disabled}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-valuetext={`${Number(value.toFixed(3))} seconds`}
+      aria-describedby={helpId}
+      onKeyDown={(e) => {
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) {
+          e.preventDefault()
+          onAdjust(edge, e.key)
+        }
+      }}
       onPointerDown={(e) => {
         e.preventDefault()
-        onGrab()
+        if (!disabled) onGrab()
       }}
-      aria-label={`Drag ${edge} of clip`}
-      className="absolute inset-y-0 w-3 -translate-x-1/2 cursor-ew-resize"
+      aria-label={`${edge === 'start' ? 'Start' : 'End'} of clip`}
+      className="absolute inset-y-0 w-3 -translate-x-1/2 cursor-ew-resize focus-visible:outline focus-visible:outline-2 focus-visible:outline-sodium-400"
       style={{ left: `${position * 100}%` }}
     >
       <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-sodium-500" />
