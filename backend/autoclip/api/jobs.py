@@ -57,7 +57,8 @@ async def create_job(payload: JobCreateIn) -> JobOut:
 
     settings = load_settings()
     campaign = None
-    if payload.campaign_id:
+    # Snapshot campaign behavior at creation; later flag changes do not alter jobs.
+    if payload.campaign_id and settings.campaign_features_enabled:
         campaign = await asyncio.to_thread(store.get_campaign, payload.campaign_id)
         if campaign is None:
             raise HTTPException(status_code=404, detail="Campaign not found.")

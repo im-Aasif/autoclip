@@ -182,6 +182,7 @@ export interface Settings {
     write_srt: boolean
   }
   insecure_secret_storage: boolean
+  campaign_features_enabled: boolean
   keys_present: Record<string, boolean>
 }
 
@@ -192,6 +193,7 @@ export type SettingsPatch = {
   clips?: Partial<Settings['clips']>
   ingest?: Partial<Settings['ingest']>
   export?: Partial<Settings['export']>
+  campaign_features_enabled?: boolean
 }
 
 export interface SystemStatus {

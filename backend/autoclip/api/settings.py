@@ -27,6 +27,7 @@ def _settings_out(settings: config.Settings) -> SettingsOut:
         ingest=payload["ingest"],
         export=payload["export"],
         insecure_secret_storage=payload["insecure_secret_storage"],
+        campaign_features_enabled=payload.get("campaign_features_enabled", True),
         keys_present={
             name: config.get_secret(name, settings) is not None for name in config.KEYED_PROVIDERS
         }
@@ -44,6 +45,9 @@ async def put_settings(payload: SettingsIn) -> SettingsOut:
     """Merge a partial settings update and persist it."""
     settings = config.load()
     updates = payload.model_dump(exclude_none=True)
+
+    if "campaign_features_enabled" in updates:
+        settings.campaign_features_enabled = updates["campaign_features_enabled"]
 
     if "active_provider" in updates:
         if updates["active_provider"] not in PROVIDERS:

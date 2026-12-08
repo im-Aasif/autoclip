@@ -275,9 +275,12 @@ class SettingsOut(BaseModel):
     #: Which providers have a key stored. The keys themselves never leave the
     #: keyring, so the UI shows presence, not value.
     keys_present: dict[str, bool] = Field(default_factory=dict)
+    #: Enable campaign-aware highlight selection.
+    campaign_features_enabled: bool
 
 
 class SettingsIn(BaseModel):
+    campaign_features_enabled: bool | None = None
     active_provider: str | None = None
     providers: dict[str, dict[str, Any]] | None = None
     whisper: dict[str, Any] | None = None

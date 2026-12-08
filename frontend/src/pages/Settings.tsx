@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { api, type ProviderStatus, type Settings as SettingsData, type SettingsPatch, type SystemStatus } from '../api'
 import { ErrorNote } from '../components/ErrorNote'
+import { SETTINGS_CHANGED } from '../useCampaignFeatures'
 
 const SECRET_LABELS: Record<string, string> = {
   anthropic: 'Anthropic API key',
@@ -90,6 +91,7 @@ export function Settings() {
     enqueueSettings(async () => {
       try {
         confirmed.current = await api.putSettings(update)
+        window.dispatchEvent(new Event(SETTINGS_CHANGED))
         if (mounted.current && update.providers && Object.values(update.providers).some(
           (provider) => 'model' in provider || 'base_url' in provider,
         )) refreshProviders()
@@ -279,6 +281,28 @@ export function Settings() {
             onCommit={(value) => patch({ clips: { max_clips: value } })}
           />
         </div>
+      </Section>
+
+      <Section title="Campaign awareness">
+        <label className="flex items-center gap-3 text-sm text-ink-200">
+          <input
+            type="checkbox"
+            checked={settings.campaign_features_enabled}
+            onChange={(e) =>
+              patch({ campaign_features_enabled: e.target.checked })
+            }
+            className="mt-0.5 size-4 accent-sodium-500"
+          />
+          <span>
+            Enable campaign-aware highlight selection
+            {settings.campaign_features_enabled && (
+              <span className="ml-3 text-xs text-ink-500">
+                Campaigns will guide the LLM with category preferences and custom instructions.
+              </span>
+            )}
+          </span>
+        </label>
+        <p className="mt-2 text-xs text-ink-500">Applies to new jobs only. Existing jobs keep their campaign settings.</p>
       </Section>
 
       <Section title="Ingest">

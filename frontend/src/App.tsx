@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 
 import { api, type SystemStatus } from './api'
+import { useCampaignFeatures } from './useCampaignFeatures'
 
 /**
  * Application shell.
@@ -10,6 +11,7 @@ import { api, type SystemStatus } from './api'
  * persistent nav rail would spend a fifth of the width restating that.
  */
 export function App() {
+  const campaignFeatures = useCampaignFeatures()
   const [system, setSystem] = useState<SystemStatus | null>(null)
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function App() {
               New
             </TopLink>
             <TopLink to="/settings">Settings</TopLink>
-            <TopLink to="/campaigns">Campaigns</TopLink>
+            {campaignFeatures && <TopLink to="/campaigns">Campaigns</TopLink>}
           </nav>
 
           <div className="ml-auto flex items-baseline gap-5">

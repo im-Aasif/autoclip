@@ -119,6 +119,9 @@ class Settings(BaseModel):
     """Top-level persisted settings."""
 
     active_provider: ProviderName = "anthropic"
+    #: Enable campaign-aware highlight selection. When enabled, campaigns in a job
+    # will guide the LLM with category preferences and custom instructions.
+    campaign_features_enabled: bool = Field(default=True, description="Enable campaign awareness")
     providers: dict[str, ProviderSettings] = Field(
         default_factory=lambda: {
             "anthropic": ProviderSettings(model="claude-sonnet-5"),
