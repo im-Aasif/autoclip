@@ -11,9 +11,11 @@ import {
   type ProviderStatus,
 } from '../api'
 import { ErrorNote } from '../components/ErrorNote'
+import { useCampaignFeatures } from '../useCampaignFeatures'
 
 export function Ingest() {
   const navigate = useNavigate()
+  const campaignFeatures = useCampaignFeatures()
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState<'url' | 'file' | null>(null)
   const [error, setError] = useState<ApiError | Error | null>(null)
@@ -30,8 +32,16 @@ export function Ingest() {
   useEffect(() => {
     api.listJobs(8).then(setJobs).catch(() => undefined)
     api.providerStatus().then(setProviders).catch(() => undefined)
-    api.listCampaigns().then(setCampaigns).catch((err) => setError(err as Error))
+
   }, [])
+
+  useEffect(() => {
+    if (campaignFeatures) {
+      api.listCampaigns().then(setCampaigns).catch((err) => setError(err as Error))
+    } else {
+      setCampaignId('')
+    }
+  }, [campaignFeatures])
 
   const start = useCallback(
     async (kind: 'url' | 'file', run: () => Promise<{ id: string }>) => {
@@ -42,7 +52,7 @@ export function Ingest() {
       setError(null)
       try {
         const source = await run()
-        const job = await api.createJob(source.id, overrides, campaignId)
+        const job = await api.createJob(source.id, overrides, campaignFeatures ? campaignId : undefined)
         navigate(`/jobs/${job.id}`)
       } catch (err) {
         setError(err as Error)
@@ -51,7 +61,7 @@ export function Ingest() {
         setBusy(null)
       }
     },
-    [navigate, overrides, campaignId],
+    [navigate, overrides, campaignId, campaignFeatures],
   )
 
   const submitUrl = (event: React.FormEvent) => {
@@ -78,7 +88,7 @@ export function Ingest() {
         </h1>
       </div>
 
-      <section className="mt-10 max-w-3xl">
+      {campaignFeatures && <section className="mt-10 max-w-3xl">
         <Selector label="Campaign" value={campaignId} onChange={setCampaignId} options={[
           { value: '', label: 'Generic highlights' },
           ...campaigns.filter((c) => c.status === 'active').map((c) => ({ value: c.id!, label: c.name })),
@@ -95,7 +105,7 @@ export function Ingest() {
           <p className="mt-2">Manual review required: {selectedCampaign.review_checks.join('; ') || 'source and visual context'}.</p>
           {selectedCampaign.unconfirmed.length > 0 && <p className="mt-2">Unconfirmed: {selectedCampaign.unconfirmed.join('; ')}.</p>}
         </div>}
-      </section>
+      </section>}
 
       <div className="mt-16 grid gap-x-16 gap-y-12 lg:grid-cols-[1.35fr_1fr]">
         {/* URL */}
