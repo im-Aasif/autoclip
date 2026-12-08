@@ -84,7 +84,7 @@ test('batch failures remain actionable after another clip succeeds, and retry on
   await expect(page.locator('a[href="/api/exports/export-clip-2/subtitles"]').first()).toHaveAccessibleName(/subtitle|srt/i)
   await expect(page.locator('a[href$=".srt"]')).toHaveCount(0)
   await expect(results.getByText('Encoder exploded')).toBeVisible()
-  await page.getByRole('button', { name: /First moment/ }).click()
+  await page.getByRole('button', { name: 'Select clip 1: First moment' }).click()
   await page.getByRole('button', { name: '1:1', exact: true }).click()
   await expect.poll(() => clips[0].ratio).toBe('1:1')
   await page.getByRole('button', { name: /retry failed/i }).click()

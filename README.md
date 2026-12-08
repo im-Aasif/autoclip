@@ -167,6 +167,10 @@ To download captions separately, enable **Also write an .srt sidecar** in
 export will offer an SRT download alongside the MP4. **Export kept** reports
 the result for each clip and lets you retry only the failed ones.
 
+On the review screen, the trim handles can also be adjusted with the keyboard.
+Tab to a handle and use the arrow keys to move it; the current time and allowed
+range are announced to assistive technology.
+
 Campaign selection uses transcript text; it cannot confirm visual details or automatically verify publishing requirements. See [campaign documentation](docs/CAMPAIGNS.md) for details.
 
 ## Starting it again later

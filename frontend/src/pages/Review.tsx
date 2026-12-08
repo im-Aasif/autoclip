@@ -186,8 +186,9 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
     mutationLock.current = true
     setSavingWords(true)
     try {
-      patchClip(await api.patchClip(selected.id, { start_s: start, end_s: end }))
-      return true
+      const updated = await api.patchClip(selected.id, { start_s: start, end_s: end })
+      patchClip(updated)
+      return { start: updated.start_s, end: updated.end_s }
     } catch (err) {
       setError(err as Error)
       return false
@@ -447,6 +448,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   endS={selected.end_s}
                   originalStart={selected.start_s}
                   originalEnd={selected.end_s}
+                  sourceDuration={job.source?.duration_s}
                   onCommit={commitTrim}
                 />
               </>
@@ -637,70 +639,70 @@ function ClipRow({
   return (
     <div
       className={[
-        'rise group grid cursor-pointer grid-cols-[2.25rem_1fr] gap-x-3 border-b border-ink-850 py-3 pl-2 transition-colors duration-200',
+        'rise group relative border-b border-ink-850 transition-colors duration-200',
         selected ? 'bg-ink-850/70' : 'hover:bg-ink-850/35',
-        clip.status === 'discarded' ? 'opacity-40' : '',
+        clip.status === 'discarded' ? 'opacity-40 hover:opacity-100 focus-within:opacity-100' : '',
       ].join(' ')}
       style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }}
-      onClick={() => { if (!disabled) onSelect() }}
-      role="button"
-      aria-disabled={disabled}
-      tabIndex={disabled ? -1 : 0}
-      onKeyDown={(e) => {
-        if (!disabled && e.key === 'Enter') onSelect()
-      }}
     >
-      {/* The score is the thing you scan by, so it gets the display face. */}
-      <span
+      <button
+        type="button"
+        aria-disabled={disabled}
+        onClick={() => { if (!disabled) onSelect() }}
+        aria-label={`Select clip ${index + 1}: ${clip.title || 'Untitled clip'}`}
+        aria-pressed={selected}
+        className="grid w-full grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 py-3 pl-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sodium-500"
+      >
+        {/* The score is the thing you scan by, so it gets the display face. */}
+        <span
+          className={[
+            'numeric self-start font-display text-2xl leading-none',
+            clip.score >= 85 ? 'text-sodium-500' : selected ? 'text-ink-200' : 'text-ink-500',
+          ].join(' ')}
+        >
+          {clip.score}
+        </span>
+
+        <span className="min-w-0">
+          <span className="block truncate text-[0.9375rem] leading-snug text-ink-100">
+            {clip.title || 'Untitled clip'}
+          </span>
+          <span className="mt-1 flex items-baseline gap-3 pr-24">
+            <span className="numeric text-xs text-ink-500">{formatDuration(clip.duration_s)}</span>
+            {clip.user_trimmed && <span className="text-xs text-ink-600">trimmed</span>}
+            {clip.exports.length > 0 && (
+              <span className="text-xs text-signal-good">exported</span>
+            )}
+          </span>
+        </span>
+      </button>
+      {/* Reveal secondary actions for pointer and keyboard interaction. */}
+      <div
         className={[
-          'numeric self-start font-display text-2xl leading-none',
-          clip.score >= 85 ? 'text-sodium-500' : selected ? 'text-ink-200' : 'text-ink-500',
+          'absolute bottom-3 right-2 flex gap-3 transition-opacity duration-200',
+          selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
         ].join(' ')}
       >
-        {clip.score}
-      </span>
-
-      <div className="min-w-0">
-        <p className="truncate text-[0.9375rem] leading-snug text-ink-100">
-          {clip.title || 'Untitled clip'}
-        </p>
-        <div className="mt-1 flex items-baseline gap-3">
-          <span className="numeric text-xs text-ink-500">{formatDuration(clip.duration_s)}</span>
-          {clip.user_trimmed && <span className="text-xs text-ink-600">trimmed</span>}
-          {clip.exports.length > 0 && (
-            <span className="text-xs text-signal-good">exported</span>
-          )}
-
-          {/* Secondary actions appear on hover or when the row is current —
-              progressive disclosure keeps the scan column clean. */}
-          <span
-            className={[
-              'ml-auto flex gap-3 pr-2 transition-opacity duration-200',
-              selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-            ].join(' ')}
-          >
-            <button
-              disabled={disabled}
-              onClick={(e) => {
-                e.stopPropagation()
-                onKeep()
-              }}
-              className={`text-xs ${clip.status === 'kept' ? 'text-signal-good' : 'text-ink-400 hover:text-ink-100'}`}
-            >
-              {clip.status === 'kept' ? 'kept' : 'keep'}
-            </button>
-            <button
-              disabled={disabled}
-              onClick={(e) => {
-                e.stopPropagation()
-                onDiscard()
-              }}
-              className="text-xs text-ink-400 hover:text-signal-bad"
-            >
-              {clip.status === 'discarded' ? 'undo' : 'drop'}
-            </button>
-          </span>
-        </div>
+        <button
+          type="button"
+          aria-disabled={disabled}
+          onClick={() => { if (!disabled) onKeep() }}
+          aria-label={`${clip.status === 'kept' ? 'Unkeep' : 'Keep'} clip ${index + 1}: ${clip.title || 'Untitled clip'}`}
+          aria-pressed={clip.status === 'kept'}
+          className={`text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sodium-500 ${clip.status === 'kept' ? 'text-signal-good' : 'text-ink-400 hover:text-ink-100'}`}
+        >
+          {clip.status === 'kept' ? 'unkeep' : 'keep'}
+        </button>
+        <button
+          type="button"
+          aria-disabled={disabled}
+          onClick={() => { if (!disabled) onDiscard() }}
+          aria-label={`${clip.status === 'discarded' ? 'Restore' : 'Drop'} clip ${index + 1}: ${clip.title || 'Untitled clip'}`}
+          aria-pressed={clip.status === 'discarded'}
+          className="text-xs text-ink-400 hover:text-signal-bad focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sodium-500"
+        >
+          {clip.status === 'discarded' ? 'restore' : 'drop'}
+        </button>
       </div>
     </div>
   )
