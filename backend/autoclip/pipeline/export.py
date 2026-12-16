@@ -382,7 +382,7 @@ def _export_clip(
         "-t",
         f"{request.duration_s:.4f}",
         "-i",
-        str(request.source),
+        str(request.source.absolute()),
     ]
     if not request.has_video:
         # A finite background gives audio-only inputs a real video stream.
@@ -414,7 +414,7 @@ def _export_clip(
         str(AUDIO_SAMPLE_RATE),
         "-movflags",
         "+faststart",
-        str(temporary_output),
+        str(temporary_output.absolute()),
     ]
 
     try:

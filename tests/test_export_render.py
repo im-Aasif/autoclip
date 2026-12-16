@@ -490,6 +490,20 @@ class TestEncoding:
 
 
 class TestPathsWithSpecialCharacters:
+    def test_caption_workspace_preserves_relative_paths(
+        self, source_video, words, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        source = Path("input.mp4")
+        source.write_bytes(source_video.read_bytes())
+        destination = Path("clips") / "out.mp4"
+        result = export.export_clip(
+            make_request(source, destination, centre_crop(SOURCE_W, SOURCE_H, 5.0), words),
+            work_dir=tmp_path / "work",
+        )
+        assert result == destination
+        assert ffmpeg.probe(destination).width == 1080
+
     def test_directory_with_spaces_and_punctuation(self, source_video, words, tmp_path) -> None:
         """The escaping test that actually matters on Windows.
 
