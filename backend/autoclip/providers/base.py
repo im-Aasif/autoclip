@@ -52,6 +52,10 @@ class ProviderError(RuntimeError):
 # --------------------------------------------------------------------------
 
 
+class IncompleteResponse(ProviderError):
+    """Generation ended without a usable final answer; retry once."""
+
+
 class ClipCandidate(BaseModel):
     """One proposed clip, as returned by the model."""
 
@@ -183,31 +187,36 @@ class LLMProvider(ABC):
         system = load_prompt(config.prompt_version)
         user = render_window_prompt(window, config)
 
-        raw = await self._complete(system, user, config)
-        try:
-            return self._parse(raw, window)
-        except (ValidationError, ValueError) as first_error:
-            log.warning("%s returned invalid JSON; retrying with feedback.", self.name)
-            repair = (
+        prompt = user
+        for attempt in range(2):
+            try:
+                raw = await self._complete(system, prompt, config)
+            except IncompleteResponse as exc:
+                detail = str(exc)
+            else:
+                try:
+                    return self._parse(raw, window)
+                except ValidationError as error:
+                    issue = error.errors(include_input=False, include_url=False)[0]
+                    detail = f"{issue['loc']}: {issue['msg']}"
+                except ValueError as error:
+                    detail = str(error)
+
+            if attempt:
+                break
+            log.warning("%s rejected highlight response: %s; retrying.", self.name, detail)
+            prompt = (
                 f"{user}\n\n"
                 "Your previous response did not match the required schema.\n"
-                f"Validation error:\n{first_error}\n\n"
+                f"Validation error:\n{detail}\n\n"
                 "Respond again with ONLY the corrected JSON object. No prose, no "
                 "markdown fences."
             )
-            raw = await self._complete(system, repair, config)
-            try:
-                return self._parse(raw, window)
-            except (ValidationError, ValueError) as second_error:
-                raise ProviderError(
-                    f"{self.name} returned malformed clip data twice.",
-                    provider=self.name,
-                    hint=(
-                        f"Last validation error: {second_error}\n\n"
-                        "Smaller local models struggle with strict JSON. Try a larger "
-                        "model, or switch to a hosted provider."
-                    ),
-                ) from second_error
+        raise ProviderError(
+            f"{self.name} returned malformed clip data twice.",
+            provider=self.name,
+            hint=f"Last validation error: {detail}",
+        )
 
     def _parse(self, raw: str, window: TranscriptWindow) -> ClipCandidates:
         """Validate a response without manufacturing an in-range span by clamping."""

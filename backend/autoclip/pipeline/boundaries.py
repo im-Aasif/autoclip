@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 #: punctuation is sparse, so a complete sentence can easily span more than the
 #: old twelve-word radius.
 SENTENCE_SEARCH_WORDS = 30
+MAX_INTERNAL_PAUSE_S = 2.5
 
 #: Fallback padding when no silence is measurable near the boundary.
 FALLBACK_LEAD_S = 0.25
@@ -163,6 +164,9 @@ def snap_start_to_sentence(transcript: Transcript, index: int) -> int:
     """
     if index <= 0:
         return 0
+    # Never pull an opening back across a long break into a previous answer.
+    if transcript.pause_before(index) > MAX_INTERNAL_PAUSE_S:
+        return index
     if (
         any(segment.first_word == index + 1 for segment in transcript.segments)
         and _include_leading_phrase(transcript, index + 1) == index

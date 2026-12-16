@@ -57,6 +57,21 @@ async function mockReview(page: Page, options: { rejectTrim?: boolean; normalize
   return { clips, patches }
 }
 
+test('clicking ranked clips replaces the player and targets edits at the selected clip', async ({ page }) => {
+  const { clips, patches } = await mockReview(page)
+  for (const index of [1, 2, 0, 1]) {
+    const selected = clips[index]
+    const row = page.getByRole('button', { name: `Select clip ${index + 1}: ${selected.title}` })
+    await row.click()
+    await expect(row).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('video')).toHaveCount(1)
+    await expect(page.locator('video')).toHaveJSProperty('currentTime', selected.start_s)
+    await expect(page.getByRole('slider', { name: 'Start of clip' })).toHaveAttribute('aria-valuenow', String(selected.start_s))
+  }
+  await page.getByRole('slider', { name: 'Start of clip' }).press('ArrowRight')
+  await expect.poll(() => patches.map(patch => patch.id)).toEqual(['clip-2'])
+})
+
 test('keyboard trim persists both edges and exposes valid slider bounds', async ({ page }) => {
   const { patches } = await mockReview(page)
   const start = page.getByRole('slider', { name: 'Start of clip' })

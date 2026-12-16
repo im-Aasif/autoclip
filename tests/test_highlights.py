@@ -168,6 +168,41 @@ async def test_provider_failure_is_preserved(tmp_path) -> None:
     assert json.loads(path.read_text())["windows"][0]["status"] == "failed"
 
 
+async def test_local_choices_survive_editorial_checks_after_long_pause() -> None:
+    # The unpunctuated answer ends beyond the ordinary 120-word window.
+    words = [Word("intro.", 0, 1)] + [
+        Word(f"word{i}", 10 + i / 4, 10 + (i + 1) / 4) for i in range(140)
+    ]
+    transcript = Transcript(words=words)
+
+    async def propose(window, config):
+        assert window.first_word == 1
+        assert "1 to 140 | 35.0s | word0 word1 word2 word3 word4 word5" in window.text
+        return SimpleNamespace(
+            clips=[
+                ClipCandidate(
+                    start_word_index=1,
+                    end_word_index=140,
+                    hook="word0 word1 word2 word3 word4 word5",
+                    score=90,
+                )
+            ]
+        )
+
+    clips = await highlights.detect(
+        transcript,
+        SimpleNamespace(name="ollama", model="test", detect_highlights=propose),
+        DetectionConfig(min_duration_s=20, max_duration_s=60),
+        job_id="test",
+    )
+    assert [(clip.start_word, clip.end_word) for clip in clips] == [(1, 140)]
+
+
+def test_local_windows_do_not_bridge_short_answers_across_silence() -> None:
+    transcript = Transcript(words=[Word("answer.", 0, 5), Word("another.", 25, 30)])
+    assert highlights._local_windows(transcript, DetectionConfig(min_duration_s=20)) == []
+
+
 async def test_no_proposals_is_a_successful_empty_result(tmp_path) -> None:
     async def propose(*args):
         return SimpleNamespace(clips=[])
