@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..db import models
 from ..pipeline.layout import SplitLayout
+from ..profiles import HighlightProfile
 
 
 class SourceOut(BaseModel):
@@ -66,6 +67,7 @@ class JobSettingsIn(BaseModel):
     whisper_model: str | None = None
     language: str | None = None
     diarization: bool | None = None
+    profile: HighlightProfile | None = None
     min_duration_s: float | None = Field(default=None, gt=0)
     max_duration_s: float | None = Field(default=None, gt=0)
     max_clips: int | None = Field(default=None, ge=1, le=50)

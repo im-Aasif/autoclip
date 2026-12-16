@@ -19,10 +19,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..db.models import Clip, new_id
+from ..profiles import IDEAL_SECONDS
 from ..providers import ClipCandidate, DetectionConfig, LLMProvider, TranscriptWindow
 from ..providers.base import load_prompt, render_window_prompt
 from ..providers.ollama_provider import CONTEXT_LENGTH
 from . import boundaries
+from .activity import Activity
 from .prepare import Silence
 from .text import normalised_tokens
 from .transcript import Transcript
@@ -218,7 +220,7 @@ def _local_choices(
     count = min(5, len(payoffs))
     sampled = [payoffs[round(i * (len(payoffs) - 1) / max(1, count - 1))] for i in range(count)]
     # Cover each payoff before spending spare rows on alternative setups.
-    cuts = {}
+    cuts: dict[tuple[int, int], None] = {}
     for offset in range(5):
         for i, (end, valid) in enumerate(sampled):
             last_setup = len(valid) - 1
@@ -274,6 +276,7 @@ def _local_windows(
     word_limit = 120 if config.min_duration_s <= 20 and not expand else CONTEXT_LENGTH
     window_s = max(120.0, config.min_duration_s * 2)
     overlap_s = max(20.0, config.min_duration_s)
+    pause_limit = config.pause_limit_s
     limited_by_context = False
     while cursor < len(words):
         last = cursor
@@ -283,7 +286,7 @@ def _local_windows(
         while (
             last < len(words)
             and (last - cursor < word_limit or (not has_end and last - cursor < 160))
-            and (last == cursor or transcript.pause_before(last) <= MAX_INTERNAL_PAUSE_S)
+            and (last == cursor or transcript.pause_before(last) <= pause_limit)
             and (last == cursor or words[last].end <= words[cursor].start + window_s)
             and used + costs[last] <= budget
         ):
@@ -305,7 +308,7 @@ def _local_windows(
             windows.append(window)
         if last == len(words):
             break
-        if transcript.pause_before(last) > MAX_INTERNAL_PAUSE_S:
+        if transcript.pause_before(last) > pause_limit:
             cursor = last
             continue
         limited_by_context = True
@@ -341,6 +344,7 @@ async def detect(
     job_id: str,
     silences: list[Silence] | None = None,
     on_progress: Callable[[float], None] | None = None,
+    activity: Activity | None = None,
     diagnostics_path: Path | None = None,
 ) -> list[Clip]:
     """Run detection across the whole transcript and return ranked clips."""
@@ -366,6 +370,7 @@ async def detect(
         if diagnostics_path is None:
             return
         payload = {
+            "profile": config.profile,
             "provider": provider.name,
             "model": provider.model,
             "prompt_version": config.prompt_version,
@@ -388,7 +393,7 @@ async def detect(
     async def run_window(window: TranscriptWindow) -> list[ClipCandidate]:
         nonlocal completed
         async with semaphore:
-            outcome = {
+            outcome: dict = {
                 "first_word": window.first_word,
                 "last_word": window.last_word,
                 "duration_s": window.duration_s,
@@ -438,6 +443,7 @@ async def detect(
         config,
         job_id=job_id,
         silences=silences or [],
+        activity=activity,
         decisions=decisions,
     )
     outcomes.append({"status": "editorial_checks", "decisions": decisions})
@@ -488,6 +494,34 @@ def _exchange_context(
     return start, end
 
 
+def _podcast_payoff(transcript: Transcript, start: int, end: int, maximum: float) -> int:
+    """Keep a short spoken answer after a question or a contrast such as 'not X. It's Y.'"""
+    words = transcript.words
+    last = boundaries.snap_end_to_sentence(transcript, end)
+    if last + 1 >= len(words) or not words[last].ends_sentence:
+        return end
+    answer = boundaries.snap_end_to_sentence(transcript, last + 1)
+    if (
+        answer - last > 14
+        or not words[answer].ends_sentence
+        or _question(words[answer].text)
+        or words[answer].end - words[boundaries.snap_start_to_sentence(transcript, start)].start
+        > maximum
+        or any(
+            transcript.pause_before(i) > MAX_INTERNAL_PAUSE_S for i in range(last + 1, answer + 1)
+        )
+    ):
+        return end
+    tail = transcript.text_between(max(start, last - 8), last).lower().replace("’", "'")
+    next_text = transcript.text_between(last + 1, answer).lower().replace("’", "'")
+    contrast = any(token in tail.split() for token in ("not", "isn't", "wasn't", "aren't"))
+    if _question(words[last].text) or (
+        contrast and next_text.startswith(("it's ", "it is ", "instead ", "but ", "rather "))
+    ):
+        return answer
+    return end
+
+
 def build_clips(
     transcript: Transcript,
     candidates: list[ClipCandidate],
@@ -495,13 +529,17 @@ def build_clips(
     *,
     job_id: str,
     silences: list[Silence] | None = None,
+    activity: Activity | None = None,
     decisions: list[dict] | None = None,
 ) -> list[Clip]:
     """Validate and refine all proposals, then deduplicate and rank survivors."""
     clips: list[Clip] = []
+    ideal_min, ideal_max = IDEAL_SECONDS.get(
+        config.profile, (IDEAL_MIN_DURATION_S, IDEAL_MAX_DURATION_S)
+    )
     clip_decisions: dict[str, dict] = {}
     for candidate in candidates:
-        decision = {"candidate": candidate.model_dump(), "status": "accepted"}
+        decision: dict = {"candidate": candidate.model_dump(), "status": "accepted"}
         if decisions is not None:
             decisions.append(decision)
         if not 0 <= candidate.start_word_index < candidate.end_word_index < len(transcript.words):
@@ -519,6 +557,8 @@ def build_clips(
         start, end = _exchange_context(
             transcript, candidate.start_word_index, candidate.end_word_index, config.max_duration_s
         )
+        if config.profile == "podcast":
+            end = _podcast_payoff(transcript, start, end, config.max_duration_s)
         if (start, end) != (candidate.start_word_index, candidate.end_word_index):
             decision["exchange_context"] = {"start_word": start, "end_word": end}
         boundary = boundaries.refine(
@@ -538,6 +578,18 @@ def build_clips(
             )
             continue
 
+        if config.profile != "standard":
+            # A pause can end a speech block mid-phrase. Do not treat it as a payoff.
+            final = transcript.words[boundary.end_word]
+            unfinished = (
+                not final.ends_sentence
+                and transcript.language.split("-")[0] in ("", "en")
+                and final.text.lower().rstrip(",;:") in {"by", "from", "into", "about", "until"}
+            )
+            if unfinished or not boundaries.complete_end(transcript, boundary.end_word):
+                decision["status"] = "incomplete_payoff"
+                continue
+
         largest_pause = max(
             (
                 transcript.pause_before(index)
@@ -546,7 +598,7 @@ def build_clips(
             default=0.0,
         )
         decision["largest_internal_pause_s"] = largest_pause
-        if largest_pause > MAX_INTERNAL_PAUSE_S:
+        if largest_pause > config.pause_limit_s:
             decision["status"] = "excessive_internal_silence"
             continue
 
@@ -559,14 +611,19 @@ def build_clips(
             ideal_min_duration_s=(
                 (config.preferred_min_duration_s or config.min_duration_s)
                 if config.campaign_duration_ranking
-                else IDEAL_MIN_DURATION_S
+                else ideal_min
             ),
             ideal_max_duration_s=(
                 (config.preferred_max_duration_s or config.max_duration_s)
                 if config.campaign_duration_ranking
-                else IDEAL_MAX_DURATION_S
+                else ideal_max
             ),
         )
+        # Activity can reorder publishable clips, never rescue an invalid proposal.
+        if config.profile == "gaming" and activity and score >= MIN_PUBLISHABLE_SCORE:
+            cues = activity.cues(boundary.start_s, boundary.end_s)
+            decision["activity"] = cues
+            score = min(100, score + 2 * len(cues))
         decision.update(score=score, penalties=penalties)
         decision["refined_range"] = {
             "start_word": boundary.start_word,
@@ -586,6 +643,8 @@ def build_clips(
             continue
 
         reason = candidate.reason.strip()
+        if decision.get("activity"):
+            reason = f"{reason} Activity: {', '.join(decision['activity'])}.".strip()
         if penalties:
             note = "Auto checks: " + "; ".join(penalties) + "."
             reason = f"{reason} {note}".strip()
@@ -615,11 +674,28 @@ def build_clips(
     clips = _dedupe_clips(clips)
     distinct_ids = {clip.id for clip in clips}
     clips.sort(key=lambda c: c.score, reverse=True)
-    clips = clips[: config.max_clips]
+    if config.profile == "standard":
+        clips = clips[: config.max_clips]
+    else:
+        clips = _spread_picks(clips, config.max_clips, transcript.words[-1].end)
     kept_ids = {clip.id for clip in clips}
     for clip_id, decision in clip_decisions.items():
         if clip_id not in kept_ids:
             decision["status"] = "rank_limit" if clip_id in distinct_ids else "duplicate_proposal"
+
+    # Retain distinct alternate boundaries in diagnostics without creating more exports.
+    if config.profile != "standard" and decisions is not None:
+        for alt in decisions:
+            if alt["status"] != "duplicate_proposal":
+                continue
+            cut = alt["refined_range"]
+            for kept in clips:
+                overlap = _iou(cut["start_word"], cut["end_word"], kept.start_word, kept.end_word)
+                if DEDUPE_IOU < overlap < 1:
+                    alternatives = clip_decisions[kept.id].setdefault("alternative_cuts", [])
+                    if cut not in alternatives:
+                        alternatives.append(cut)
+                    break
 
     for rank, clip in enumerate(clips, start=1):
         clip.rank = rank
@@ -747,6 +823,27 @@ def dedupe(
         kept.append(candidate)
 
     return kept
+
+
+def _spread_picks(clips: list[Clip], limit: int, duration: float) -> list[Clip]:
+    """Break close editorial contests in favor of a different part of the recording."""
+    if not clips:
+        return []
+    radius = min(180.0, duration / max(1, limit))
+    remaining = list(clips)
+    chosen: list[Clip] = []
+    while remaining and len(chosen) < limit:
+
+        def priority(clip: Clip) -> float:
+            if not chosen or radius <= 0:
+                return clip.score
+            nearest = min(abs(clip.start_s - other.start_s) for other in chosen)
+            return clip.score - 12 * max(0.0, 1 - nearest / radius)
+
+        best = max(remaining, key=priority)
+        chosen.append(best)
+        remaining.remove(best)
+    return chosen
 
 
 def _dedupe_clips(clips: list[Clip], *, iou_threshold: float = DEDUPE_IOU) -> list[Clip]:

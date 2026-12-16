@@ -8,6 +8,24 @@ uv run --no-sync python -m autoclip.evaluation --transcript tests/fixtures/jwst_
 
 Compare the transcript hash, model digest, limits and window coverage first. `quality_metrics` counts verified proposals before deduplication and reports context additions, question endings and mean duration for kept clips. Clips per source hour uses the entire transcript duration, so only compare full-source runs. Human review fields are deliberately left blank.
 
+## Phase 1.5: opt-in profiles
+
+Change `--profile` to `gaming`, `podcast`, or `educational` to compare with `standard`. For a production-equivalent gaming pass, supply `--audio path/to/audio.wav --thumbnails path/to/thumbnails` (mono PCM16 and `thumb_00001.jpg` onward at 5 s intervals). Without these, the CLI still uses the gaming prompt, pause limit and ranking but cannot award media bonuses. Input media stays local.
+
+Full passes with Qwen 3.5 2B, 15–35 seconds and a three-clip cap, using the same frozen transcripts as below:
+
+| Source / profile | Eligible words, standard → profile | Windows | Verified hooks / proposals | Selection time |
+| --- | ---: | ---: | ---: | ---: |
+| Gameplay / Gaming | 63.74% → 90.88% | 34 | 33/38 | 116.5 s |
+| Podcast / Podcast | 100% → 100% | 30 | 28/36 | 107.0 s |
+| JWST / Educational | 95.83% → 95.83% | 5 | 3/5 | 22.6 s |
+
+Times exclude preparing activity cues. These recordings informed development, so the results measure coverage and behavior, not independent editorial quality. No request errors occurred. The gameplay pass identified 18 audio surges and 75 large thumbnail changes. Each kind of cue can add two points once per already-valid candidate; neither proves a reaction occurred. The last 198 gameplay words still fell outside eligible windows. A subsequent replay of the proposals rejected one unfinished cut ending in “kicked by” and replaced it in the top three. One overlapping alternative was retained in diagnostics.
+
+The podcast run retained three clips but none of the top three needed the new short-answer expansion. Educational selected the concise infrared explanation (words 90–140) and still retained the weak opening at 377. Review the actual moments before publishing.
+
+For non-standard profiles, ranking favors different start times when quality scores are close. `highlights_diagnostics.json` stores `alternative_cuts` on the selected proposal when another validated cut overlaps it above the deduplication threshold but differs in boundaries. Alternatives are not separate clips or exports. Campaign duration preferences take precedence over profile scoring targets; neither overrides hard limits.
+
 ## Gameplay and podcast holdouts
 
 Both recordings were decoded in full to mono 16 kHz and transcribed with faster-whisper `small` (language detected as English). Local transcript hashes: `309a541b45d2` gameplay, `1edea20dda24` podcast. The RTX 3050 Laptop GPU held all of Qwen 3.5 2B but only about 48% of 4B. Model digests match the JWST run below. Neither model had request errors.

@@ -17,10 +17,11 @@ from pathlib import Path
 
 import httpx
 
-from .campaigns import PRESETS, Campaign, selection_guidance
-from .pipeline import highlights
+from .campaigns import PRESETS, Campaign, Category, selection_guidance
+from .pipeline import activity, highlights
 from .pipeline.resources import async_resources
 from .pipeline.transcript import Transcript
+from .profiles import GUIDANCE
 from .providers import DetectionConfig, OllamaProvider
 from .providers.base import load_prompt, render_window_prompt
 
@@ -119,7 +120,9 @@ def quality_metrics(transcript, decisions, clips, *, complete_run=True):
     }
 
 
-async def compare(transcript, models, config, windows, report, factory=OllamaProvider):
+async def compare(
+    transcript, models, config, windows, report, factory=OllamaProvider, *, cues=None
+):
     """Use identical prompts/settings sequentially; always release each model."""
     async with async_resources():
         for model in models:
@@ -146,7 +149,12 @@ async def compare(transcript, models, config, windows, report, factory=OllamaPro
                 await provider.release()
             decisions = []
             clips = highlights.build_clips(
-                transcript, candidates, config, job_id="comparison", decisions=decisions
+                transcript,
+                candidates,
+                config,
+                job_id="comparison",
+                decisions=decisions,
+                activity=cues,
             )
             report["results"].append(
                 {
@@ -190,7 +198,7 @@ async def compare(transcript, models, config, windows, report, factory=OllamaPro
     return report
 
 
-def prompt_variants(config: DetectionConfig, category: str, campaign: Campaign | None):
+def prompt_variants(config: DetectionConfig, category: Category, campaign: Campaign | None):
     """Freeze a fair prompt comparison without changing post-processing settings."""
     if category not in PRESETS:
         raise ValueError(f"Unknown category: {category}")
@@ -209,11 +217,15 @@ def prompt_variants(config: DetectionConfig, category: str, campaign: Campaign |
     return variants
 
 
-async def compare_variants(transcript, models, variants, windows, report, factory=OllamaProvider):
+async def compare_variants(
+    transcript, models, variants, windows, report, factory=OllamaProvider, *, cues=None
+):
     """Run the same windows sequentially for each prompt and model."""
     for name, config in variants.items():
         variant_report = report["variants"][name]
-        await compare(transcript, models, config, windows, variant_report, factory=factory)
+        await compare(
+            transcript, models, config, windows, variant_report, factory=factory, cues=cues
+        )
     return report
 
 
@@ -222,6 +234,11 @@ def main():
     parser.add_argument("--transcript", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("comparison-results/report.json"))
     parser.add_argument("--model", action="append")
+    parser.add_argument("--profile", choices=tuple(GUIDANCE), default="standard")
+    parser.add_argument("--audio", type=Path, help="Prepared mono PCM16 WAV for gaming activity")
+    parser.add_argument(
+        "--thumbnails", type=Path, help="Prepared thumbnail directory for gaming activity"
+    )
     parser.add_argument("--first-word", type=int)
     parser.add_argument("--last-word", type=int)
     parser.add_argument(
@@ -252,6 +269,7 @@ def main():
         parser.error("Max clips must be between 1 and 50.")
     transcript = Transcript.load(args.transcript)
     config = DetectionConfig(
+        profile=args.profile,
         schema_output=True,
         min_duration_s=args.min_duration,
         max_duration_s=args.max_duration,
@@ -260,6 +278,19 @@ def main():
     windows, report = comparison_plan(
         transcript, config, args.first_word, args.last_word, sample_windows=args.sample_windows
     )
+    cues = None
+    if args.audio or args.thumbnails:
+        if args.profile != "gaming":
+            parser.error("Activity inputs require --profile gaming.")
+        if (
+            args.audio
+            and not args.audio.is_file()
+            or args.thumbnails
+            and not args.thumbnails.is_dir()
+        ):
+            parser.error("Activity inputs must exist.")
+        cues = activity.measure(args.audio, args.thumbnails)
+        report["activity"] = asdict(cues)
     variants = None
     if args.category:
         try:
@@ -297,9 +328,9 @@ def main():
             model for model in tags.get("models", []) if model.get("name") in models
         ]
         if variants is None:
-            asyncio.run(compare(transcript, models, config, windows, report))
+            asyncio.run(compare(transcript, models, config, windows, report, cues=cues))
         else:
-            asyncio.run(compare_variants(transcript, models, variants, windows, report))
+            asyncio.run(compare_variants(transcript, models, variants, windows, report, cues=cues))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

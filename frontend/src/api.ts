@@ -210,6 +210,7 @@ export interface SystemStatus {
 }
 
 export interface JobSettingsOverrides {
+  profile?: 'standard' | 'gaming' | 'podcast' | 'educational'
   provider?: string
   whisper_model?: string
   language?: string

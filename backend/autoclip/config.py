@@ -25,6 +25,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from . import paths
+from .profiles import HighlightProfile
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ class WhisperSettings(BaseModel):
 
 
 class ClipSettings(BaseModel):
+    profile: HighlightProfile = "standard"
     min_duration_s: float = Field(default=15.0, gt=0, allow_inf_nan=False)
     max_duration_s: float = Field(default=35.0, gt=0, allow_inf_nan=False)
     max_clips: int = Field(default=10, ge=1, le=50)

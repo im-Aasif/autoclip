@@ -264,6 +264,25 @@ function AdvancedOptions({
       >
         <div className="overflow-hidden">
           <div className="grid gap-x-8 gap-y-5 pt-5 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <Selector
+                label="Highlight style"
+                value={overrides.profile ?? 'standard'}
+                onChange={(v) => set('profile', v as JobSettingsOverrides['profile'])}
+                options={[
+                  { value: 'standard', label: 'Standard' },
+                  { value: 'gaming', label: 'Gaming — challenges and reactions' },
+                  { value: 'podcast', label: 'Podcast — questions and answers' },
+                  { value: 'educational', label: 'Educational — examples and takeaways' },
+                ]}
+              />
+              <p className="mt-2 text-sm text-ink-400">
+                {overrides.profile === 'gaming' && 'Allows pauses up to 5s and checks audio peaks and scene changes. Try 8–30s for short reactions. '}
+                {overrides.profile === 'podcast' && 'Looks for the answer, not just the question. Try 20–60s. '}
+                {overrides.profile === 'educational' && 'Prefers one self-contained idea. Try 15–45s. '}
+                Style does not change your duration limits.
+              </p>
+            </div>
             <Selector
               label="Provider"
               value={overrides.provider ?? ''}
@@ -302,7 +321,7 @@ function AdvancedOptions({
               <NumberField
                 label="Min length (s)"
                 value={overrides.min_duration_s}
-                placeholder="20"
+                placeholder="Default"
                 min={5}
                 max={300}
                 onChange={(v) => set('min_duration_s', v)}
@@ -310,7 +329,7 @@ function AdvancedOptions({
               <NumberField
                 label="Max length (s)"
                 value={overrides.max_duration_s}
-                placeholder="90"
+                placeholder="Default"
                 min={5}
                 max={300}
                 onChange={(v) => set('max_duration_s', v)}

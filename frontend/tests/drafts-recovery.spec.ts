@@ -45,6 +45,7 @@ test('campaign drafts survive switching and navigation until explicitly discarde
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/system') await route.fulfill({ json: system })
+    else if (path === '/api/settings') await route.fulfill({ json: { campaign_features_enabled: true } })
     else if (path === '/api/campaigns') await route.fulfill({ json: [campaign] })
     else await route.fulfill({ json: [] })
   })

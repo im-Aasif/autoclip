@@ -35,6 +35,8 @@ def _apply_overrides(settings, overrides: JobSettingsIn):
         merged.whisper.language = overrides.language
     if overrides.diarization is not None:
         merged.whisper.diarization = overrides.diarization
+    if overrides.profile is not None:
+        merged.clips.profile = overrides.profile
     if overrides.min_duration_s is not None:
         merged.clips.min_duration_s = overrides.min_duration_s
     if overrides.max_duration_s is not None:

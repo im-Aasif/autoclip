@@ -413,6 +413,21 @@ class PipelineRunner:
             config.schema_output = True
         provider_settings = self.settings.providers.get(provider_name, ProviderSettings())
         config_key = asdict(config)
+        if config.profile == "standard":
+            config_key.pop("profile")  # Keep pre-profile selections reusable.
+        else:
+            config_key["profile_version"] = 1
+        activity = None
+        if config.profile == "gaming":
+            from .activity import measure
+
+            activity = await asyncio.to_thread(
+                measure,
+                self.workspace.audio,
+                self.workspace.thumbnails if self.source.has_video else None,
+            )
+            self._check_cancelled()
+            config_key["activity"] = asdict(activity)
         if not config.schema_output:
             config_key.pop("schema_output")
         if config.preferred_min_duration_s is None:
@@ -483,6 +498,7 @@ class PipelineRunner:
                     config,
                     job_id=self.job.id,
                     silences=silences,
+                    activity=activity,
                     diagnostics_path=self.workspace.root / "highlights_diagnostics.json",
                     on_progress=self._stage_progress(stage),
                 )
