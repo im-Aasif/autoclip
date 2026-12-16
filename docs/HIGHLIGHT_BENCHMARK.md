@@ -8,6 +8,35 @@ uv run --no-sync python -m autoclip.evaluation --transcript tests/fixtures/jwst_
 
 Compare the transcript hash, model digest, limits and window coverage first. `quality_metrics` counts verified proposals before deduplication and reports context additions, question endings and mean duration for kept clips. Clips per source hour uses the entire transcript duration, so only compare full-source runs. Human review fields are deliberately left blank.
 
+## Magnitude local comparison
+
+Magnitude Desktop 0.3.35, RTX 3050 Laptop, one model at a time. Three evenly spaced **eligible** windows per source, matching Phase 1.5 profiles, 15–35 s, cap 3 per source. Verified equal transcript hashes, configs, system and user prompts and activity cues across engines. Both requested schema output, temperature 0, reasoning off, 1,024 output tokens. Times are summed per-window wall times (including validation), excluding model startup, preparation and release. One warmed sample, not a full pass or a blinded quality study.
+
+| Workload | Magnitude Liquid LFM3 1.7B | Ollama Qwen3.5 2B |
+| --- | ---: | ---: |
+| Educational | 13.20 s | 11.94 s |
+| Gaming | 21.93 s | 10.20 s |
+| Podcast | 19.41 s | 9.94 s |
+| Total / median window | 54.54 s / 6.71 s | 32.08 s / 3.22 s |
+| Verified hooks / proposals | 21 / 25 | 7 / 9 |
+| Duplicate proposals removed | 10 | 0 |
+| Algorithm-kept clips | 9 | 6 |
+| Failed windows | 0 | 0 |
+
+Liquid (QAD-Q4_0, automatic 256K) returned more options, not necessarily better options. Both picked the concise JWST explanation (words 90–140) and the same gameplay cut (1205–1246). Liquid also kept mid-thought openings, e.g. “forming their stars…” and “to the America right now?”. Keep Ollama 2B as the speed baseline. Raw runs are local in `comparison-results/magnitude/{liquid,ollama}-{educational,gaming,podcast}.json`. A separate basic JSON smoke request through AutoClip's OpenAI adapter worked on Liquid. The production OpenAI job path was not benchmarked.
+
+**No score for Qwen3.5 4B Heretic** (`local:qwen3.5-4b-heretic-q4_k_m:07b453f9ea32`, Q4_K_M). Magnitude reported insufficient GPU memory at Automatic 32K, 8K and 4K. Even at 4K it requested 3,587,026,180 bytes vs 3,531,289,396 available. Restored Automatic. This is not the Ollama 4B model tested below. Do not assume closing an app alone will fix the runtime's allocation limit.
+
+### Reproduce
+
+Start Magnitude Desktop, verify the local ID with `magnitude models list`, load it with `magnitude models load <id>` and wait for Ready. Initial compilation can take minutes. The benchmark uses `http://127.0.0.1:10100/inference/v1` only. No API key or AutoClip settings changes are required.
+
+```sh
+uv run --no-sync python -m autoclip.evaluation --engine magnitude --model hf:LiquidAI/LFM3-1.7B-GGUF/LFM3-1.7B-QAD-Q4_0.gguf --transcript tests/fixtures/jwst_editorial.json --profile educational --sample-windows 3 --run --output comparison-results/magnitude/liquid-educational.json
+```
+
+Substitute the podcast or gameplay transcript and corresponding profile. For gaming add the prepared audio and thumbnails described below. Compare with `--engine ollama --model qwen3.5:2b` and a distinct output file. Warm each engine with a small JSON request before timing. Use the sum of `window_seconds` rather than `elapsed_s` to exclude adapter teardown; Ollama unloads after each run, Magnitude remains loaded until stopped.
+
 ## Phase 1.5: opt-in profiles
 
 Change `--profile` to `gaming`, `podcast`, or `educational` to compare with `standard`. For a production-equivalent gaming pass, supply `--audio path/to/audio.wav --thumbnails path/to/thumbnails` (mono PCM16 and `thumb_00001.jpg` onward at 5 s intervals). Without these, the CLI still uses the gaming prompt, pause limit and ranking but cannot award media bonuses. Input media stays local.

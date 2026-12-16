@@ -24,6 +24,7 @@ from .pipeline.transcript import Transcript
 from .profiles import GUIDANCE
 from .providers import DetectionConfig, OllamaProvider
 from .providers.base import load_prompt, render_window_prompt
+from .providers.magnitude_benchmark import MagnitudeBenchmark, local_models
 
 
 def window_coverage(transcript: Transcript, windows):
@@ -131,13 +132,23 @@ async def compare(
             candidates = []
             errors = []
             runtime = {}
+            window_seconds = []
             try:
                 for window in windows:
+                    window_start = time.perf_counter()
                     try:
                         result = await provider.detect_highlights(window, config)
                         candidates.extend(result.clips)
                     except Exception as exc:
                         errors.append({"first_word": window.first_word, "error": str(exc)})
+                    finally:
+                        window_seconds.append(round(time.perf_counter() - window_start, 3))
+                if isinstance(provider, MagnitudeBenchmark):
+                    runtime = {
+                        "requests": provider.requests,
+                        "reasoning_effort": "none",
+                        "response_format": "json_schema",
+                    }
                 if isinstance(provider, OllamaProvider):
                     try:
                         async with httpx.AsyncClient(timeout=5) as client:
@@ -160,6 +171,7 @@ async def compare(
                 {
                     "model": model,
                     "runtime": runtime,
+                    "window_seconds": window_seconds,
                     "elapsed_s": round(time.perf_counter() - started, 3),
                     "errors": errors,
                     "window_count": len(windows),
@@ -172,7 +184,9 @@ async def compare(
                     "duplicate_candidate_count": sum(
                         decision["status"] == "duplicate_proposal" for decision in decisions
                     ),
-                    "token_usage": None,
+                    "token_usage": provider.usage
+                    if isinstance(provider, MagnitudeBenchmark)
+                    else None,
                     "human_review": {
                         "timestamp_accuracy": None,
                         "campaign_relevance": None,
@@ -234,6 +248,7 @@ def main():
     parser.add_argument("--transcript", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("comparison-results/report.json"))
     parser.add_argument("--model", action="append")
+    parser.add_argument("--engine", choices=("ollama", "magnitude"), default="ollama")
     parser.add_argument("--profile", choices=tuple(GUIDANCE), default="standard")
     parser.add_argument("--audio", type=Path, help="Prepared mono PCM16 WAV for gaming activity")
     parser.add_argument(
@@ -311,6 +326,9 @@ def main():
             }
             for name, variant in variants.items()
         }
+    if args.engine == "magnitude" and not args.model:
+        parser.error("Choose an installed local --model from 'magnitude models list'.")
+    report["engine"] = args.engine
     models = args.model or ["qwen3:4b-instruct", "llama3.1:8b"]
     report["models"] = models
     report["mode"] = "local_inference" if args.run else "plan_only"
@@ -318,19 +336,38 @@ def main():
         # Do not compete with an active server on the same small GPU. A
         # cross-process lock is not claimed by the in-process resource gate.
         try:
-            health = httpx.get("http://localhost:8000/api/health", timeout=2).json()
+            health = httpx.get(
+                "http://127.0.0.1:8000/api/health", timeout=3, trust_env=False
+            ).json()
         except httpx.ConnectError:
             health = {}
         if health.get("running_job") or health.get("queued"):
             parser.error("Wait for application jobs to finish before comparison.")
-        tags = httpx.get("http://localhost:11434/api/tags", timeout=5).json()
-        report["installed_models"] = [
-            model for model in tags.get("models", []) if model.get("name") in models
-        ]
-        if variants is None:
-            asyncio.run(compare(transcript, models, config, windows, report, cues=cues))
+        if args.engine == "magnitude":
+            factory = MagnitudeBenchmark
+            try:
+                installed = local_models()
+            except httpx.HTTPError as exc:
+                parser.error(f"Cannot reach local Magnitude: {exc}")
+            if set(models) - {m["id"] for m in installed}:
+                parser.error("Choose an installed local model from 'magnitude models list'.")
+            report["installed_models"] = [m for m in installed if m["id"] in models]
         else:
-            asyncio.run(compare_variants(transcript, models, variants, windows, report, cues=cues))
+            factory = OllamaProvider
+            tags = httpx.get("http://localhost:11434/api/tags", timeout=5).json()
+            report["installed_models"] = [
+                model for model in tags.get("models", []) if model.get("name") in models
+            ]
+        if variants is None:
+            asyncio.run(
+                compare(transcript, models, config, windows, report, factory=factory, cues=cues)
+            )
+        else:
+            asyncio.run(
+                compare_variants(
+                    transcript, models, variants, windows, report, factory=factory, cues=cues
+                )
+            )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
