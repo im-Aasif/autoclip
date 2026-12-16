@@ -8,6 +8,37 @@ uv run --no-sync python -m autoclip.evaluation --transcript tests/fixtures/jwst_
 
 Compare the transcript hash, model digest, limits and window coverage first. `quality_metrics` counts verified proposals before deduplication and reports context additions, question endings and mean duration for kept clips. Clips per source hour uses the entire transcript duration, so only compare full-source runs. Human review fields are deliberately left blank.
 
+## Gameplay and podcast holdouts
+
+Both recordings were decoded in full to mono 16 kHz and transcribed with faster-whisper `small` (language detected as English). Local transcript hashes: `309a541b45d2` gameplay, `1edea20dda24` podcast. The RTX 3050 Laptop GPU held all of Qwen 3.5 2B but only about 48% of 4B. Model digests match the JWST run below. Neither model had request errors.
+
+### Matched local inference
+
+Use `--sample-windows 3` with the command above, substituting the source transcript and adding `--model qwen3.5:4b`. Sampling takes the first, middle and last **eligible** windows, not equal divisions of video time. The measured runs loaded and released each model separately for each source. Prompt equality was checked against the CLI plans. Counts below are verified hooks / proposed clips before deduplication and the final number kept by the algorithm (cap 3), not human approvals.
+
+| Source | Sampled words | 2B time, verified, kept | 4B time, verified, kept |
+| --- | ---: | --- | --- |
+| Podcast | 353 / 2,011 | 15.5 s, 3/3, 2 | 50.5 s, 4/4, 3 |
+| Gameplay | 271 / 2,598 | 16.5 s, 4/4, 3 | 42.6 s, 1/3, 1 |
+
+4B selected a clearer podcast opening at 380.6 s, but another proposal ended immediately before the answer. In gameplay, 2B kept the opening challenge and two overlapping excerpts from the opening minute counted as distinct. Model size alone is not a reliable quality signal. Prefer 2B on this device. These are single runs; no full-source 4B or blinded viewer comparison was performed.
+
+### Full 2B passes
+
+Omit `--sample-windows` for all eligible windows. Coverage counts unique transcript words, not video seconds. `eligible_coverage` describes the pre-sampling plan; `selected_coverage` describes prompts actually selected. Audio preparation and transcription took 50.0 s for podcast and 94.6 s for gameplay; selection below excludes both and rendering.
+
+| Source | Limits | Windows | Word coverage | Selection | Verified / proposed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Podcast (12:02) | 15–35 s | 30 | 100% | 92.5 s | 22/30 |
+| Gameplay (22:01) | 15–35 s | 25 | 63.74% | 100.6 s | 31/36 |
+| Gameplay | 12–35 s | 34 | 77.94% | 115.0 s | 33/37 |
+
+The 12-second run overlapped the test suite, so its timing is not a controlled speed comparison. Each pass returned three clips. Review used transcripts and sampled source frames, not rendered playback.
+
+- Podcast: the 81.7–116.7 s question and answer stops before the speaker names the country. The 111.5–146.3 s alternative contains the payoff. The highest-scoring opening at 446.1 s relies on preceding context.
+- Gameplay: 68 gaps exceeded the 2.5 s pause threshold. No speech block after 895.53 s reached 15 s, excluding the last 600 words. At 12 s six additional late proposals passed checks but all missed the top three. The top pick stayed at 230.9–265.9 s, where sampled frames show falls. Two of the original top three picks changed.
+- Next experiment: retain hard user limits, offer shorter gaming presets, and compare time-diverse candidates before the final cap. For discussions, test whether the named answer follows the proposed end. Do not equate complete punctuation with a complete answer.
+
 ## Full-source model comparison
 
 The 228.744-second NASA JWST interview was decoded to 16 kHz mono and transcribed with faster-whisper `small` in English. Its 480-word transcript exactly matched the development fixture, so this is not a holdout. To reproduce selection, add `--model qwen3.5:4b` alongside `--model qwen3.5:2b` in the command above. Both models saw the same five windows with a three-clip cap. Neither reported a request error.

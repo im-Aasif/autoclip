@@ -25,9 +25,35 @@ from .providers import DetectionConfig, OllamaProvider
 from .providers.base import load_prompt, render_window_prompt
 
 
+def window_coverage(transcript: Transcript, windows):
+    """Count overlapping words once and expose speech missing at the end."""
+    covered = 0
+    last = -1
+    for window in sorted(windows, key=lambda w: w.first_word):
+        covered += max(0, window.last_word - max(last, window.first_word - 1))
+        last = max(last, window.last_word)
+    total = len(transcript.words)
+    return {
+        "window_count": len(windows),
+        "word_count": total,
+        "covered_words": covered,
+        "word_coverage_pct": round(100 * covered / total, 2) if total else None,
+        "last_covered_s": transcript.words[last].end if last >= 0 else None,
+        "trailing_uncovered_words": total - last - 1,
+    }
+
+
 def comparison_plan(
-    transcript: Transcript, config: DetectionConfig, first=None, last=None, *, fixed_windows=None
+    transcript: Transcript,
+    config: DetectionConfig,
+    first=None,
+    last=None,
+    *,
+    fixed_windows=None,
+    sample_windows=None,
 ):
+    if sample_windows is not None and sample_windows < 2:
+        raise ValueError("Sample at least two windows.")
     if fixed_windows is not None:
         windows = fixed_windows
     elif first is not None or last is not None:
@@ -41,12 +67,22 @@ def comparison_plan(
         windows = [excerpt]
     else:
         windows = highlights._local_windows(transcript, config)
+    coverage = window_coverage(transcript, windows)
+    if sample_windows is not None and len(windows) > sample_windows:
+        # Evenly spaced by eligible window index, including both endpoints.
+        steps = sample_windows - 1
+        windows = [
+            windows[(i * (len(windows) - 1) + steps // 2) // steps] for i in range(sample_windows)
+        ]
     prompt = load_prompt(config.prompt_version)
     report = {
         "transcript_sha256": hashlib.sha256(
             json.dumps(transcript.to_dict(), sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest(),
         "config": asdict(config),
+        "sampled": first is not None or last is not None or len(windows) < coverage["window_count"],
+        "eligible_coverage": coverage,
+        "selected_coverage": window_coverage(transcript, windows),
         "system_prompt": prompt,
         "system_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "windows": [
@@ -62,7 +98,7 @@ def comparison_plan(
     return windows, report
 
 
-def quality_metrics(transcript, decisions, clips):
+def quality_metrics(transcript, decisions, clips, *, complete_run=True):
     """Report observable proxies; no inference about human approval or relevance."""
     statuses = Counter(d["status"] for d in decisions)
     kept = [d for d in decisions if d["status"] == "accepted"]
@@ -77,7 +113,9 @@ def quality_metrics(transcript, decisions, clips):
         "mean_duration_s": round(sum(c.end_s - c.start_s for c in clips) / len(clips), 2)
         if clips
         else None,
-        "clips_per_source_hour": round(3600 * len(clips) / source_s, 2) if source_s > 0 else None,
+        "clips_per_source_hour": round(3600 * len(clips) / source_s, 2)
+        if complete_run and source_s > 0
+        else None,
     }
 
 
@@ -118,7 +156,9 @@ async def compare(transcript, models, config, windows, report, factory=OllamaPro
                     "errors": errors,
                     "window_count": len(windows),
                     "successful_windows_after_retry": len(windows) - len(errors),
-                    "quality_metrics": quality_metrics(transcript, decisions, clips),
+                    "quality_metrics": quality_metrics(
+                        transcript, decisions, clips, complete_run=not report.get("sampled", False)
+                    ),
                     "raw_candidate_count": len(candidates),
                     "accepted_clip_count": len(clips),
                     "duplicate_candidate_count": sum(
@@ -184,6 +224,9 @@ def main():
     parser.add_argument("--model", action="append")
     parser.add_argument("--first-word", type=int)
     parser.add_argument("--last-word", type=int)
+    parser.add_argument(
+        "--sample-windows", type=int, help="Compare N evenly spaced eligible windows (minimum 2)"
+    )
     parser.add_argument("--min-duration", type=float, default=15)
     parser.add_argument("--max-duration", type=float, default=35)
     parser.add_argument("--max-clips", type=int, default=3)
@@ -197,6 +240,10 @@ def main():
         "--run", action="store_true", help="Perform local inference; default is plan only"
     )
     args = parser.parse_args()
+    if args.sample_windows is not None and (
+        args.sample_windows < 2 or args.first_word is not None or args.last_word is not None
+    ):
+        parser.error("--sample-windows requires at least two windows and no excerpt bounds.")
     if args.campaign_json and not args.category:
         parser.error("--campaign-json requires --category.")
     if not 0 < args.min_duration < args.max_duration:
@@ -210,7 +257,9 @@ def main():
         max_duration_s=args.max_duration,
         max_clips=args.max_clips,
     )
-    windows, report = comparison_plan(transcript, config, args.first_word, args.last_word)
+    windows, report = comparison_plan(
+        transcript, config, args.first_word, args.last_word, sample_windows=args.sample_windows
+    )
     variants = None
     if args.category:
         try:
@@ -224,7 +273,11 @@ def main():
             parser.error(str(exc))
         report["category"] = args.category
         report["variants"] = {
-            name: comparison_plan(transcript, variant, fixed_windows=windows)[1]
+            name: {
+                **comparison_plan(transcript, variant, fixed_windows=windows)[1],
+                "sampled": report["sampled"],
+                "eligible_coverage": report["eligible_coverage"],
+            }
             for name, variant in variants.items()
         }
     models = args.model or ["qwen3:4b-instruct", "llama3.1:8b"]

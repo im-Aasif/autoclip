@@ -5,10 +5,45 @@ from types import SimpleNamespace
 
 import pytest
 from autoclip.campaigns import Campaign
-from autoclip.evaluation import compare, compare_variants, comparison_plan, prompt_variants
+from autoclip.evaluation import (
+    compare,
+    compare_variants,
+    comparison_plan,
+    prompt_variants,
+    window_coverage,
+)
 from autoclip.pipeline import highlights
 from autoclip.pipeline.transcript import Transcript
 from autoclip.providers import ClipCandidate, DetectionConfig
+
+
+def test_sampled_plan_reports_eligible_and_selected_coverage():
+    transcript = Transcript.load(Path(__file__).parent / "fixtures" / "jwst_editorial.json")
+    config = DetectionConfig()
+    full, _ = comparison_plan(transcript, config)
+    sampled, report = comparison_plan(transcript, config, sample_windows=3)
+    assert sampled == [full[0], full[len(full) // 2], full[-1]]
+    assert report["eligible_coverage"] == window_coverage(transcript, full)
+    assert report["sampled"]
+    assert report["selected_coverage"]["window_count"] == 3
+    assert (
+        report["selected_coverage"]["covered_words"] < report["eligible_coverage"]["covered_words"]
+    )
+    assert comparison_plan(transcript, config, sample_windows=99)[0] == full
+    with pytest.raises(ValueError):
+        comparison_plan(transcript, config, sample_windows=1)
+
+
+def test_coverage_counts_unique_words_and_missing_tail():
+    transcript = Transcript.load(Path(__file__).parent / "fixtures" / "jwst_editorial.json")
+    windows = [
+        highlights._make_window(transcript, a, b) for a, b in [(8, 12), (0, 9), (3, 5), (15, 16)]
+    ]
+    coverage = window_coverage(transcript, windows)
+    assert coverage["covered_words"] == 15
+    assert coverage["trailing_uncovered_words"] == len(transcript.words) - 17
+    assert coverage["last_covered_s"] == transcript.words[16].end
+    assert window_coverage(transcript, [])["last_covered_s"] is None
 
 
 def test_full_comparison_uses_production_local_windows():
@@ -55,6 +90,7 @@ async def test_models_get_identical_window_objects_and_are_released():
     assert metrics["verified_hook_count"] == 1
     assert metrics["decision_counts"] == {"accepted": 1}
     assert metrics["mean_duration_s"] > 0
+    assert metrics["clips_per_source_hour"] is None
 
 
 async def test_failed_model_is_released_before_next_model():
