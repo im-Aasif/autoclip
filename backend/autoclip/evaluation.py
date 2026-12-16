@@ -24,15 +24,21 @@ from .providers import DetectionConfig, OllamaProvider
 from .providers.base import load_prompt, render_window_prompt
 
 
-def comparison_plan(transcript: Transcript, config: DetectionConfig, first=None, last=None):
-    if first is not None or last is not None:
+def comparison_plan(
+    transcript: Transcript, config: DetectionConfig, first=None, last=None, *, fixed_windows=None
+):
+    if fixed_windows is not None:
+        windows = fixed_windows
+    elif first is not None or last is not None:
         first = first if first is not None else 0
         last = last if last is not None else len(transcript.words) - 1
         if not 0 <= first < last < len(transcript.words) or last - first + 1 > 120:
             raise ValueError("Select a valid excerpt of 2-120 words.")
-        windows = [highlights._make_window(transcript, first, last)]
+        excerpt = highlights._make_window(transcript, first, last)
+        excerpt.text += highlights._local_choices(transcript, excerpt, config)
+        windows = [excerpt]
     else:
-        windows = highlights.build_windows(transcript, window_s=120, overlap_s=20, max_words=120)
+        windows = highlights._local_windows(transcript, config)
     prompt = load_prompt(config.prompt_version)
     report = {
         "transcript_sha256": hashlib.sha256(
@@ -177,7 +183,10 @@ def main():
         parser.error("Max clips must be between 1 and 50.")
     transcript = Transcript.load(args.transcript)
     config = DetectionConfig(
-        min_duration_s=args.min_duration, max_duration_s=args.max_duration, max_clips=args.max_clips
+        schema_output=True,
+        min_duration_s=args.min_duration,
+        max_duration_s=args.max_duration,
+        max_clips=args.max_clips,
     )
     windows, report = comparison_plan(transcript, config, args.first_word, args.last_word)
     variants = None
@@ -193,7 +202,7 @@ def main():
             parser.error(str(exc))
         report["category"] = args.category
         report["variants"] = {
-            name: comparison_plan(transcript, variant, args.first_word, args.last_word)[1]
+            name: comparison_plan(transcript, variant, fixed_windows=windows)[1]
             for name, variant in variants.items()
         }
     models = args.model or ["qwen3:4b-instruct", "llama3.1:8b"]

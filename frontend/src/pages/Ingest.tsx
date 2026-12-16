@@ -99,7 +99,7 @@ export function Ingest() {
           <p className="mt-1">Source eligibility is not verified. Confirm the channel, freshness and footage before use.</p>
           {selectedCampaign.source_urls.filter(Boolean).map((source) => <p key={source} className="mt-1">Authorised source: {source}</p>)}
           {(selectedCampaign.min_duration_s || selectedCampaign.max_duration_s) && <p className="mt-1">Detection limits: {selectedCampaign.min_duration_s ?? 'default'}–{selectedCampaign.max_duration_s ?? 'default'} seconds; project options can override this.</p>}
-          {(selectedCampaign.preferred_min_duration_s || selectedCampaign.preferred_max_duration_s) && <p className="mt-1">Editorial preference: {selectedCampaign.preferred_min_duration_s ?? 'unspecified'}–{selectedCampaign.preferred_max_duration_s ?? 'unspecified'} seconds. Used as detection defaults where campaign limits are absent; project options can override them.</p>}
+          {(selectedCampaign.preferred_min_duration_s || selectedCampaign.preferred_max_duration_s) && <p className="mt-1">Editorial preference: {selectedCampaign.preferred_min_duration_s ?? 'unspecified'}–{selectedCampaign.preferred_max_duration_s ?? 'unspecified'} seconds. Guides ranking only. Detection limits still apply.</p>}
           {[...selectedCampaign.requirements, ...selectedCampaign.restrictions].map((item, i) => <p key={i} className="mt-1">• {item}</p>)}
           {Object.entries(selectedCampaign.platform_tags).map(([platform, tag]) => <p key={platform}>{platform}: {tag}</p>)}
           <p className="mt-2">Manual review required: {selectedCampaign.review_checks.join('; ') || 'source and visual context'}.</p>

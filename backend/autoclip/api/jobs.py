@@ -72,8 +72,6 @@ async def create_job(payload: JobCreateIn) -> JobOut:
         }
         for field in ("min_duration_s", "max_duration_s", "max_clips"):
             value = getattr(profile, field)
-            if value is None and field in ("min_duration_s", "max_duration_s"):
-                value = getattr(profile, f"preferred_{field}")
             if value is not None:
                 setattr(settings.clips, field, value)
     settings = _apply_overrides(settings, payload.settings)

@@ -38,10 +38,8 @@ Trimming or changing captions, style or ratio resets that review. Requirements
 and post-publication results are not automatically verified.
 
 Profiles distinguish detection limits from optional editorial duration
-preferences. Campaign limits take precedence over preferences; where a campaign
-limit is absent, a preference supplies that job's detection default. Explicit
-project settings override both, and global settings fill in any remaining gaps.
-The effective limits are applied by the detection pipeline. Preferences also
+preferences. Explicit project limits override campaign limits; global settings
+fill in missing limits. Preferences never change the detection limits. They
 affect ranking and the prompt. The Foltyn example for new installations recommends
 20–45 seconds without making that a mandatory rule. Existing saved profiles
 are not rewritten: if an older Foltyn profile uses 20–45 as detection limits,

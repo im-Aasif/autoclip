@@ -423,21 +423,30 @@ class PipelineRunner:
             config_key.pop("campaign_duration_ranking")
         if not config.campaign_guidance:
             config_key.pop("campaign_guidance")  # Preserve existing generic-job cache keys.
-        highlight_key = cache.fingerprint(
-            [
-                "highlights-v4" if provider_name == "ollama" else "highlights-v3",
-                asdict(transcript),
-                [asdict(silence) for silence in silences],
-                config_key,
-                provider_name,
-                provider_settings.model,
-                provider_settings.base_url,
-                load_prompt(config.prompt_version),
-            ]
+
+        def selection_key(version: str) -> str:
+            return cache.fingerprint(
+                [
+                    version,
+                    asdict(transcript),
+                    [asdict(silence) for silence in silences],
+                    config_key,
+                    provider_name,
+                    provider_settings.model,
+                    provider_settings.base_url,
+                    load_prompt(config.prompt_version),
+                ]
+            )
+
+        highlight_key = selection_key(
+            "highlights-v5" if provider_name == "ollama" else "highlights-v3"
         )
         selection = self.workspace.root / "selection.json"
         provenance, existing = store.get_highlight_selection(self.job.id)
         reuse = provenance == highlight_key
+        # A retry must preserve previously committed selections and user edits.
+        if provider_name == "ollama" and existing and provenance == selection_key("highlights-v4"):
+            reuse = True
         if provenance is None and cache.matches(selection, highlight_key):
             try:
                 legacy_ids = json.loads(selection.read_text(encoding="utf-8"))

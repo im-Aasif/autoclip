@@ -6,8 +6,17 @@ from types import SimpleNamespace
 import pytest
 from autoclip.campaigns import Campaign
 from autoclip.evaluation import compare, compare_variants, comparison_plan, prompt_variants
+from autoclip.pipeline import highlights
 from autoclip.pipeline.transcript import Transcript
 from autoclip.providers import ClipCandidate, DetectionConfig
+
+
+def test_full_comparison_uses_production_local_windows():
+    transcript = Transcript.load(Path(__file__).parent / "fixtures" / "jwst_editorial.json")
+    config = DetectionConfig()
+    windows, report = comparison_plan(transcript, config)
+    assert windows and windows == highlights._local_windows(transcript, config)
+    assert any("measured ranges" in item["user_prompt"] for item in report["windows"])
 
 
 async def test_models_get_identical_window_objects_and_are_released():

@@ -167,24 +167,46 @@ def _local_choices(
     starts = [i for i in range(first, last) if i == 0 or boundaries.complete_end(transcript, i - 1)]
     # Sparse punctuation: ASR starts are suggestions only, never evidence of a payoff.
     segments = [s.first_word for s in transcript.segments if first <= s.first_word < last]
-    options = []
-    for start in dict.fromkeys(starts + segments):
-        if boundaries.snap_start_to_sentence(transcript, start) != start:
-            continue
-        for end in ends:
-            duration = words[end].end - words[start].start
-            if not config.min_duration_s <= duration <= config.max_duration_s:
-                continue
-            hook = transcript.text_between(start, min(start + 5, end))
-            options.append(f"{start} to {end} | {duration:.1f}s | {hook}")
-            break
-        if len(options) == 5:
-            break
-    if not options:
+    # Discover possible payoffs first. Keep alternative setups until sampling,
+    # rather than committing to the shortest cut at every sentence start.
+    setups = sorted(
+        i for i in set(starts + segments) if boundaries.snap_start_to_sentence(transcript, i) == i
+    )
+    payoffs = []
+    for end in ends:
+        valid = [
+            start
+            for start in setups
+            if start < end
+            and config.min_duration_s
+            <= words[end].end - words[start].start
+            <= config.max_duration_s
+        ]
+        if valid:
+            payoffs.append((end, valid))
+    if not payoffs:
         return ""
+
+    # Spread the prompt budget across early, middle and late payoffs.
+    count = min(5, len(payoffs))
+    sampled = [payoffs[round(i * (len(payoffs) - 1) / max(1, count - 1))] for i in range(count)]
+    # Cover each payoff before spending spare rows on alternative setups.
+    cuts = {}
+    for offset in range(5):
+        for i, (end, valid) in enumerate(sampled):
+            last_setup = len(valid) - 1
+            picks = (last_setup, 0, last_setup // 2, last_setup // 4, round(0.75 * last_setup))
+            index = picks[(i % 3 + offset) % len(picks)]
+            cuts[valid[index], end] = None
+    options = []
+    for start, end in list(cuts)[:5]:
+        duration = words[end].end - words[start].start
+        hook = transcript.text_between(start, min(start + 5, end))
+        options.append(f"{start} to {end} | {duration:.1f}s | {hook}")
     return (
-        "\n---\nChoose a coherent highlight from these measured ranges or return no clips. "
-        "Copy both indices and the short hook from the SAME row exactly. "
+        "\n---\nIdentify the strongest payoff first, then include enough setup to understand it. "
+        "These measured ranges are examples, not a whitelist. Return no clips if none work. "
+        "Copy indices and hook from one row or use other transcript indices. "
         "Do not quote the entire clip.\nstart to end | duration | hook\n" + "\n".join(options)
     )
 

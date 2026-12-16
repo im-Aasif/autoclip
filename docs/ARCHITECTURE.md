@@ -41,7 +41,7 @@ A **campaign** is a reusable set of preferences and review information for a par
 
 The campaign form starts with a few fields. Selecting a category can suggest an editable objective; custom text is preserved. Additional fields are under **More options**. Category guidance also exists in the backend, so the category influences selection even when an objective is blank. The supplied Foltyn GTA 6 profile is an example, not a requirement.
 
-When a job is created, AutoClip saves a **snapshot** (a copy at that moment) of its campaign. Later edits to the campaign do not change that job or its retries. For duration and clip count, explicit job options take precedence over campaign defaults, followed by global settings. Campaign duration limits take precedence over preferred durations; a preference can supply a default where a limit is absent.
+When a job is created, AutoClip saves a **snapshot** (a copy at that moment) of its campaign. Later edits to the campaign do not change that job or its retries. For duration and clip count, explicit job options take precedence over campaign defaults, followed by global settings. Preferred durations guide selection and ranking, never detection limits.
 
 Selection preferences guide the model. Publishing requirements and restrictions are presented for human review and are not automatically verified. The model only sees transcript text, so it cannot establish source eligibility, visual content, logos, copyright, or engagement. Campaign clips are flagged for visual review. Changing a trim, caption, style or ratio resets the recorded review status. See [Campaigns](CAMPAIGNS.md) for the full behavior and limitations.
 

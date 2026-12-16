@@ -198,6 +198,17 @@ async def test_local_choices_survive_editorial_checks_after_long_pause() -> None
     assert [(clip.start_word, clip.end_word) for clip in clips] == [(1, 140)]
 
 
+def test_local_choices_cover_late_payoffs_and_longer_setups():
+    transcript = Transcript(words=[Word(f"Sentence{i}.", i * 5, (i + 1) * 5) for i in range(12)])
+    config = DetectionConfig(min_duration_s=10, max_duration_s=30)
+    window = highlights._local_windows(transcript, config)[0]
+    rows = [line for line in window.text.splitlines() if "s | " in line and " to " in line]
+    assert len(rows) == 5
+    assert rows[0].startswith("0 to 1 | 10.0s")
+    assert any(" to 11 | " in row for row in rows)
+    assert any(" | 30.0s | " in row for row in rows)
+
+
 def test_local_windows_do_not_bridge_short_answers_across_silence() -> None:
     transcript = Transcript(words=[Word("answer.", 0, 5), Word("another.", 25, 30)])
     assert highlights._local_windows(transcript, DetectionConfig(min_duration_s=20)) == []
