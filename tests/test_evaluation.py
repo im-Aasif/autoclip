@@ -51,6 +51,10 @@ async def test_models_get_identical_window_objects_and_are_released():
     assert seen[0][1] is seen[1][1]
     assert seen[0][2] is seen[1][2]
     assert report["results"][0]["clips"] == report["results"][1]["clips"]
+    metrics = report["results"][0]["quality_metrics"]
+    assert metrics["verified_hook_count"] == 1
+    assert metrics["decision_counts"] == {"accepted": 1}
+    assert metrics["mean_duration_s"] > 0
 
 
 async def test_failed_model_is_released_before_next_model():

@@ -439,13 +439,16 @@ class PipelineRunner:
             )
 
         highlight_key = selection_key(
-            "highlights-v5" if provider_name == "ollama" else "highlights-v3"
+            "highlights-v6" if provider_name == "ollama" else "highlights-v4-hosted"
         )
         selection = self.workspace.root / "selection.json"
         provenance, existing = store.get_highlight_selection(self.job.id)
         reuse = provenance == highlight_key
         # A retry must preserve previously committed selections and user edits.
-        if provider_name == "ollama" and existing and provenance == selection_key("highlights-v4"):
+        previous = (
+            ("highlights-v5", "highlights-v4") if provider_name == "ollama" else ("highlights-v3",)
+        )
+        if existing and not reuse and any(provenance == selection_key(v) for v in previous):
             reuse = True
         if provenance is None and cache.matches(selection, highlight_key):
             try:

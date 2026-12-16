@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import time
+from collections import Counter
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -35,6 +36,7 @@ def comparison_plan(
         if not 0 <= first < last < len(transcript.words) or last - first + 1 > 120:
             raise ValueError("Select a valid excerpt of 2-120 words.")
         excerpt = highlights._make_window(transcript, first, last)
+        excerpt.text = highlights._local_text(transcript, first, last)
         excerpt.text += highlights._local_choices(transcript, excerpt, config)
         windows = [excerpt]
     else:
@@ -58,6 +60,25 @@ def comparison_plan(
         "results": [],
     }
     return windows, report
+
+
+def quality_metrics(transcript, decisions, clips):
+    """Report observable proxies; no inference about human approval or relevance."""
+    statuses = Counter(d["status"] for d in decisions)
+    kept = [d for d in decisions if d["status"] == "accepted"]
+    source_s = transcript.words[-1].end - transcript.words[0].start if transcript.words else 0
+    return {
+        "decision_counts": dict(statuses),
+        "verified_hook_count": sum(d.get("hook_status") == "match" for d in decisions),
+        "context_expansions_kept": sum("exchange_context" in d for d in kept),
+        "question_endings": sum(
+            highlights._question(transcript.words[c.end_word].text) for c in clips
+        ),
+        "mean_duration_s": round(sum(c.end_s - c.start_s for c in clips) / len(clips), 2)
+        if clips
+        else None,
+        "clips_per_source_hour": round(3600 * len(clips) / source_s, 2) if source_s > 0 else None,
+    }
 
 
 async def compare(transcript, models, config, windows, report, factory=OllamaProvider):
@@ -97,6 +118,7 @@ async def compare(transcript, models, config, windows, report, factory=OllamaPro
                     "errors": errors,
                     "window_count": len(windows),
                     "successful_windows_after_retry": len(windows) - len(errors),
+                    "quality_metrics": quality_metrics(transcript, decisions, clips),
                     "raw_candidate_count": len(candidates),
                     "accepted_clip_count": len(clips),
                     "duplicate_candidate_count": sum(

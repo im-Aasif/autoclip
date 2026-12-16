@@ -157,6 +157,29 @@ def render_window_text(transcript: Transcript, first: int, last: int) -> str:
     return " ".join(parts).strip()
 
 
+def _local_text(transcript: Transcript, first: int, last: int) -> str:
+    """Group local input by thought, keeping exact word IDs for grounding."""
+    words = transcript.words
+    segments = {s.first_word for s in transcript.segments if first < s.first_word <= last}
+    lines = []
+    start = first
+    for end in range(first, last + 1):
+        complete = boundaries.complete_end(transcript, end)
+        if (
+            end != last
+            and not complete
+            and end + 1 not in segments
+            and words[end].speaker == words[end + 1].speaker
+        ):
+            continue
+        label = "Question" if _question(words[end].text) else "Sentence" if complete else "Fragment"
+        speaker = f" <{words[start].speaker}>" if words[start].speaker else ""
+        text = " ".join(f"[{i}]{words[i].text}" for i in range(start, end + 1))
+        lines.append(f"{label}{speaker} ({words[start].start:.2f}-{words[end].end:.2f}s) {text}")
+        start = end + 1
+    return "\n".join(lines)
+
+
 def _local_choices(
     transcript: Transcript, window: TranscriptWindow, config: DetectionConfig
 ) -> str:
@@ -170,7 +193,11 @@ def _local_choices(
     # Discover possible payoffs first. Keep alternative setups until sampling,
     # rather than committing to the shortest cut at every sentence start.
     setups = sorted(
-        i for i in set(starts + segments) if boundaries.snap_start_to_sentence(transcript, i) == i
+        {
+            snapped
+            for i in starts + segments
+            if (snapped := boundaries.snap_start_to_sentence(transcript, i)) >= first
+        }
     )
     payoffs = []
     for end in ends:
@@ -206,7 +233,7 @@ def _local_choices(
     return (
         "\n---\nIdentify the strongest payoff first, then include enough setup to understand it. "
         "These measured ranges are examples, not a whitelist. Return no clips if none work. "
-        "Copy indices and hook from one row or use other transcript indices. "
+        "Copy the start, end and hook together from one row or cite an exact alternative. "
         "Do not quote the entire clip.\nstart to end | duration | hook\n" + "\n".join(options)
     )
 
@@ -271,6 +298,7 @@ def _local_windows(
             )
         window = _make_window(transcript, cursor, last - 1, warnings)
         if window.duration_s >= config.min_duration_s:
+            window.text = _local_text(transcript, cursor, last - 1)
             choices = _local_choices(transcript, window, config)
             if len(choices.encode("utf-8")) <= (budget - used) * 2:
                 window.text += choices
@@ -423,6 +451,43 @@ async def detect(
     return clips
 
 
+def _question(text: str) -> bool:
+    return text.rstrip("\"'”’»)] ").endswith(("?", "？", "؟"))
+
+
+def _exchange_context(
+    transcript: Transcript, start: int, end: int, maximum: float
+) -> tuple[int, int]:
+    """Recover one adjacent question or answer without displacing the proposed payoff."""
+    words = transcript.words
+    first = boundaries.snap_start_to_sentence(transcript, start)
+    last = boundaries.snap_end_to_sentence(transcript, end)
+    if _question(words[last].text) and last + 1 < len(words):
+        # Do not attach the next topic to a rhetorical question after a full story.
+        if not any(w.ends_sentence for w in words[first:last]):
+            answer = boundaries.snap_end_to_sentence(transcript, last + 1)
+            if (
+                boundaries.complete_end(transcript, answer)
+                and not _question(words[answer].text)
+                and words[answer].end - words[first].start <= maximum
+                and all(
+                    transcript.pause_before(i) <= MAX_INTERNAL_PAUSE_S
+                    for i in range(last + 1, answer + 1)
+                )
+            ):
+                return start, answer
+    elif first and _question(words[first - 1].text):
+        opening = _normalised_tokens(words[first].text)
+        if opening and opening[0] in _OPENING_PRONOUNS | {"yes", "no", "because", "yeah"}:
+            question = boundaries.snap_start_to_sentence(transcript, first - 1)
+            if words[last].end - words[question].start <= maximum and all(
+                transcript.pause_before(i) <= MAX_INTERNAL_PAUSE_S
+                for i in range(question + 1, first + 1)
+            ):
+                return question, end
+    return start, end
+
+
 def build_clips(
     transcript: Transcript,
     candidates: list[ClipCandidate],
@@ -447,13 +512,19 @@ def build_clips(
         hook_status = _hook_status(
             transcript, candidate.hook, candidate.start_word_index, candidate.end_word_index
         )
+        decision["hook_status"] = hook_status
         if hook_status != "match":
             decision["status"] = "shifted_hook" if hook_status == "shifted" else "unverifiable_hook"
             continue
+        start, end = _exchange_context(
+            transcript, candidate.start_word_index, candidate.end_word_index, config.max_duration_s
+        )
+        if (start, end) != (candidate.start_word_index, candidate.end_word_index):
+            decision["exchange_context"] = {"start_word": start, "end_word": end}
         boundary = boundaries.refine(
             transcript,
-            candidate.start_word_index,
-            candidate.end_word_index,
+            start,
+            end,
             silences=silences or [],
             min_duration_s=config.min_duration_s,
             max_duration_s=config.max_duration_s,
@@ -496,7 +567,7 @@ def build_clips(
                 else IDEAL_MAX_DURATION_S
             ),
         )
-        decision.update(score=score, penalties=penalties, hook_status=hook_status)
+        decision.update(score=score, penalties=penalties)
         decision["refined_range"] = {
             "start_word": boundary.start_word,
             "end_word": boundary.end_word,
@@ -611,9 +682,17 @@ def _editorial_score(
         start_word == 0
         or transcript.words[start_word - 1].ends_sentence
         or start_word in segment_starts
+        or boundaries.repairs_segment_start(transcript, start_word)
     )
     if not complete_opening:
         penalties.append((18, "opening is not a sentence or transcript-segment boundary"))
+
+    if (
+        start_word > 0
+        and start_word in segment_starts
+        and not boundaries.complete_end(transcript, start_word - 1)
+    ):
+        penalties.append((8, "opening is an ASR segment break, not a complete thought boundary"))
 
     if flat and flat[0] in _WEAK_OPENERS:
         penalties.append((10, f"weak opening word '{flat[0]}'"))
@@ -623,6 +702,9 @@ def _editorial_score(
     segment_ends = {segment.last_word for segment in transcript.segments}
     if not transcript.words[end_word].ends_sentence and end_word not in segment_ends:
         penalties.append((15, "ending has no complete payoff boundary"))
+
+    if _question(transcript.words[end_word].text):
+        penalties.append((8, "closing question may leave the viewer without an answer"))
 
     repeated = any(flat[index : index + 4] == [flat[index]] * 4 for index in range(len(flat) - 3))
     if repeated:

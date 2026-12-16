@@ -51,7 +51,9 @@ The **transcription model** turns speech into timed text. A separate **language 
 
 Ollama can perform highlight selection on your machine once its model is downloaded. With a cloud provider, transcript text and relevant selection guidance are sent to that provider; the source video and audio are not sent to it for highlight selection. Cloud usage may cost money. A small model can miss good moments or return invalid suggestions, so review remains important.
 
-Provider adapters give the rest of the app a common way to request and validate suggestions. Campaign requests to Ollama use a structured JSON schema; generic requests use JSON mode. Invalid responses can be retried with validation feedback. If some transcript windows fail but others produce candidates, the job records a warning about incomplete coverage; a successful analysis with no candidates can finish without clips.
+Provider adapters give the rest of the app a common way to request and validate suggestions. Both generic and campaign jobs use a structured JSON schema with Ollama. Invalid responses can be retried with validation feedback. If some transcript windows fail but others produce candidates, the job records a warning about incomplete coverage; a successful analysis with no candidates can finish without clips.
+
+Local prompts group indexed words into questions, sentence endings and transcript fragments. Measured ranges offer alternative setups, not an exhaustive list. After checking the original hook, AutoClip can restore an adjacent question for a dependent answer or append the answer to an isolated question within the duration and pause limits. Opening on a transcription segment alone and ending on an unanswered question carry ranking penalties. These are heuristics, not semantic guarantees.
 
 Ollama can use longer transcript windows for longer clips while keeping its local context allocation bounded. If the requested minimum cannot fit alongside the prompt, shorten the minimum or the campaign guidance, or choose another provider. Existing successful selections are reused on retry; create a new job to rerun highlight selection.
 
