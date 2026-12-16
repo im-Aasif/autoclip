@@ -419,7 +419,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
             {selected && jobId && (
               <>
                 <ClipPlayer
-                  key={renderedPreview?.id === selected.id ? renderedPreview.url : selected.id}
+                  key={`player:${selected.id}:${renderedPreview?.id === selected.id ? renderedPreview.url : 'source'}`}
                   src={renderedPreview?.id === selected.id ? renderedPreview.url : api.mediaUrl(jobId)}
                   startS={renderedPreview?.id === selected.id ? 0 : selected.start_s}
                   endS={renderedPreview?.id === selected.id ? selected.duration_s : selected.end_s}
@@ -441,7 +441,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   </button>
                 )}
                 <TrimBar
-                  key={selected.id}
+                  key={`trim:${selected.id}`}
                   disabled={wordsDirty || savingWords || batchRunning || exporting.size > 0}
                   words={transcriptReady ? words : []}
                   startS={selected.start_s}

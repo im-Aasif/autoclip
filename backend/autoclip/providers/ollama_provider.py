@@ -14,7 +14,14 @@ import logging
 
 import httpx
 
-from .base import ClipCandidates, DetectionConfig, LLMProvider, ProviderError, ProviderStatus
+from .base import (
+    ClipCandidates,
+    DetectionConfig,
+    IncompleteResponse,
+    LLMProvider,
+    ProviderError,
+    ProviderStatus,
+)
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +64,7 @@ class OllamaProvider(LLMProvider):
                 hint=f"Pull one first, e.g. `ollama pull {RECOMMENDED_MODELS[0]}`.",
             )
 
-        payload = {
+        payload: dict[str, object] = {
             "model": self.model,
             "system": system,
             "prompt": user,
@@ -68,8 +75,15 @@ class OllamaProvider(LLMProvider):
             "options": {
                 "temperature": config.temperature,
                 "num_ctx": CONTEXT_LENGTH,
+                # Leave room for chat framing and feedback in the 1536-token reserve.
+                **({"num_predict": 1024} if config.schema_output else {}),
             },
         }
+
+        # Qwen 3.5 can spend the entire output budget on reasoning.
+        family = self.model.rsplit("/", 1)[-1].partition(":")[0].lower()
+        if family == "qwen3.5" or family.startswith("qwen3.5-"):
+            payload["think"] = False
 
         try:
             async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
@@ -94,7 +108,24 @@ class OllamaProvider(LLMProvider):
         except httpx.HTTPStatusError as exc:
             raise _translate_status(exc, self.name, self.model) from exc
 
-        return data.get("response", "")
+        reason = data.get("done_reason")
+        log.info(
+            "Ollama %s: prompt_tokens=%s generated_tokens=%s total_ns=%s done_reason=%s",
+            self.model,
+            data.get("prompt_eval_count"),
+            data.get("eval_count"),
+            data.get("total_duration"),
+            reason,
+        )
+        if reason == "length" or data.get("done") is False:
+            raise IncompleteResponse(
+                "Ollama stopped before completing the response. Return fewer, shorter items.",
+                provider=self.name,
+            )
+        raw = data.get("response")
+        if not isinstance(raw, str) or not raw.strip():
+            raise IncompleteResponse("Ollama returned an empty response.", provider=self.name)
+        return raw
 
     async def health_check(self) -> ProviderStatus:
         try:

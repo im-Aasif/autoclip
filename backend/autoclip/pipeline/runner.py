@@ -409,6 +409,8 @@ class PipelineRunner:
             if version == 3:
                 config.preferred_min_duration_s = profile.preferred_min_duration_s
                 config.preferred_max_duration_s = profile.preferred_max_duration_s
+        if provider_name == "ollama":
+            config.schema_output = True
         provider_settings = self.settings.providers.get(provider_name, ProviderSettings())
         config_key = asdict(config)
         if not config.schema_output:
@@ -423,7 +425,7 @@ class PipelineRunner:
             config_key.pop("campaign_guidance")  # Preserve existing generic-job cache keys.
         highlight_key = cache.fingerprint(
             [
-                "highlights-v3",
+                "highlights-v4" if provider_name == "ollama" else "highlights-v3",
                 asdict(transcript),
                 [asdict(silence) for silence in silences],
                 config_key,

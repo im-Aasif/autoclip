@@ -47,7 +47,7 @@ LOCAL_CONCURRENCY = 1
 IDEAL_MIN_DURATION_S = 18.0
 IDEAL_MAX_DURATION_S = 35.0
 MIN_PUBLISHABLE_SCORE = 50
-MAX_INTERNAL_PAUSE_S = 2.5
+MAX_INTERNAL_PAUSE_S = boundaries.MAX_INTERNAL_PAUSE_S
 
 _OPENING_PRONOUNS = {
     "he",
@@ -157,6 +157,38 @@ def render_window_text(transcript: Transcript, first: int, last: int) -> str:
     return " ".join(parts).strip()
 
 
+def _local_choices(
+    transcript: Transcript, window: TranscriptWindow, config: DetectionConfig
+) -> str:
+    """Offer concrete cuts so small models needn't calculate times or count words."""
+    first, last = window.first_word, window.last_word
+    words = transcript.words
+    ends = [i for i in range(first, last + 1) if boundaries.complete_end(transcript, i)]
+    starts = [i for i in range(first, last) if i == 0 or boundaries.complete_end(transcript, i - 1)]
+    # Sparse punctuation: ASR starts are suggestions only, never evidence of a payoff.
+    segments = [s.first_word for s in transcript.segments if first <= s.first_word < last]
+    options = []
+    for start in dict.fromkeys(starts + segments):
+        if boundaries.snap_start_to_sentence(transcript, start) != start:
+            continue
+        for end in ends:
+            duration = words[end].end - words[start].start
+            if not config.min_duration_s <= duration <= config.max_duration_s:
+                continue
+            hook = transcript.text_between(start, min(start + 5, end))
+            options.append(f"{start} to {end} | {duration:.1f}s | {hook}")
+            break
+        if len(options) == 5:
+            break
+    if not options:
+        return ""
+    return (
+        "\n---\nChoose a coherent highlight from these measured ranges or return no clips. "
+        "Copy both indices and the short hook from the SAME row exactly. "
+        "Do not quote the entire clip.\nstart to end | duration | hook\n" + "\n".join(options)
+    )
+
+
 def _local_windows(
     transcript: Transcript, config: DetectionConfig, *, expand: bool = False
 ) -> list[TranscriptWindow]:
@@ -193,25 +225,40 @@ def _local_windows(
     word_limit = 120 if config.min_duration_s <= 20 and not expand else CONTEXT_LENGTH
     window_s = max(120.0, config.min_duration_s * 2)
     overlap_s = max(20.0, config.min_duration_s)
+    limited_by_context = False
     while cursor < len(words):
         last = cursor
         used = 0
+        # A punctuation-poor answer may need a little more room for its payoff.
+        has_end = False
         while (
             last < len(words)
-            and last - cursor < word_limit
+            and (last - cursor < word_limit or (not has_end and last - cursor < 160))
+            and (last == cursor or transcript.pause_before(last) <= MAX_INTERNAL_PAUSE_S)
             and (last == cursor or words[last].end <= words[cursor].start + window_s)
             and used + costs[last] <= budget
         ):
             used += costs[last]
+            if words[last].end - words[cursor].start >= config.min_duration_s:
+                has_end = has_end or boundaries.complete_end(transcript, last)
             last += 1
         if last == cursor:
             raise HighlightError(
                 "Ollama's local context cannot fit the transcript and prompt. "
                 "Shorten campaign guidance or use a hosted provider."
             )
-        windows.append(_make_window(transcript, cursor, last - 1, warnings))
+        window = _make_window(transcript, cursor, last - 1, warnings)
+        if window.duration_s >= config.min_duration_s:
+            choices = _local_choices(transcript, window, config)
+            if len(choices.encode("utf-8")) <= (budget - used) * 2:
+                window.text += choices
+            windows.append(window)
         if last == len(words):
             break
+        if transcript.pause_before(last) > MAX_INTERNAL_PAUSE_S:
+            cursor = last
+            continue
+        limited_by_context = True
         next_time = words[last - 1].end - overlap_s
         next_cursor = bisect_right(starts, next_time) - 1
         # Permit up to 75% overlap when longer clips need seam coverage, while
@@ -220,7 +267,7 @@ def _local_windows(
         divisor = 4 if config.min_duration_s > 20 or expand else 2
         cursor = max(cursor + max(1, (last - cursor + divisor - 1) // divisor), next_cursor)
 
-    if not any(window.duration_s >= config.min_duration_s for window in windows):
+    if not windows and limited_by_context:
         if word_limit == 120:
             return _local_windows(transcript, config, expand=True)
         raise HighlightError(

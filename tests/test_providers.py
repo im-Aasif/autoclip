@@ -7,6 +7,8 @@ shapes models actually emit.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from autoclip.providers import ClipCandidates, DetectionConfig, TranscriptWindow
 from autoclip.providers.base import (
@@ -302,6 +304,25 @@ class TestDetectionLoop:
         assert len(provider.prompts) == 1
 
 
+@pytest.mark.skipif(os.getenv("AUTOCLIP_LIVE_OLLAMA") != "1", reason="requires local Qwen")
+@pytest.mark.parametrize("model", ["qwen3.5:2b", "qwen3.5:4b"])
+async def test_live_qwen_highlights(model):
+    from pathlib import Path
+
+    from autoclip.pipeline.highlights import _local_windows
+    from autoclip.pipeline.transcript import Transcript
+    from autoclip.providers import OllamaProvider
+
+    transcript = Transcript.load(Path(__file__).parent / "fixtures" / "jwst_editorial.json")
+    config = DetectionConfig(schema_output=True, min_duration_s=20)
+    provider = OllamaProvider(model)
+    try:
+        result = await provider.detect_highlights(_local_windows(transcript, config)[0], config)
+        assert isinstance(result, ClipCandidates)
+    finally:
+        await provider.release()
+
+
 class TestRegistry:
     def test_quota_and_parameter_failures_are_not_misclassified(self):
         from autoclip.providers.openai_provider import _is_unsupported_parameter, _translate
@@ -360,13 +381,21 @@ class TestRegistry:
         from autoclip.providers import ollama_provider as module
 
         requests: list[tuple[str, dict]] = []
+        replies = [
+            {"response": '{"clips":[]}'},
+            {"response": '{"clips":[]}'},
+            {"response": '{"clips":[]}', "done_reason": "length"},
+            {"response": VALID},
+            {"response": "  "},
+            {"response": ""},
+        ]
 
         class Response:
             def raise_for_status(self) -> None:
                 pass
 
             def json(self) -> dict:
-                return {"response": '{"clips":[]}'}
+                return replies.pop(0)
 
         class Client:
             def __init__(self, **_kwargs) -> None:
@@ -393,6 +422,18 @@ class TestRegistry:
         assert requests[0][1]["format"] == "json"
         await provider._complete("system", "user", DetectionConfig(schema_output=True))
         assert "clips" in requests[1][1]["format"]["required"]
+        assert "think" not in requests[1][1]
+        provider = OllamaProvider("qwen3.5:4b")
+        config = DetectionConfig(schema_output=True)
+        window = TranscriptWindow(text="sample", first_word=0, last_word=60)
+        result = await provider.detect_highlights(window, config)
+        assert len(result.clips) == 1
+        assert requests[2][1]["think"] is False
+        assert requests[2][1]["options"]["num_predict"] == 1024
+        assert "fewer, shorter" in requests[3][1]["prompt"]
+        with pytest.raises(ProviderError, match="empty response"):
+            await provider.detect_highlights(window, config)
+        assert len(requests) == 6
 
     async def test_ollama_release_unloads_the_selected_model(self, monkeypatch) -> None:
         from autoclip.providers import OllamaProvider
