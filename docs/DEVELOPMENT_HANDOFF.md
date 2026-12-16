@@ -28,7 +28,13 @@ Read [the matched results and reproduction steps](HIGHLIGHT_BENCHMARK.md#magnitu
 
 ## Remaining development, in order
 
-### Phase 2 — Review (next product milestone)
+### Phase 2 — Review (in progress)
+
+**`a287889` — draft safety and quick review.** Items 1–2 implemented in `frontend/src/pages/{Review.tsx,useReview.ts}` and the caption/layout editors. Quick review is opt-in; advanced editing remains the initial view. Save on departure writes captions then layout; if layout fails, captions stay saved and the pending layout can be retried. Refresh uses the native browser warning, not persistent local drafts. The new refresh regression failed before implementation. Afterward `npx tsc --noEmit` and all 23 Playwright tests passed, including delayed saves, failure/retry, navigation, switching and quick decisions. Frontend-only; no backend suite or media parity run.
+
+**Resume at item 3:** persist alternate cuts with the selection revision, add an API and preview/apply flow, and compare browser preview with actual rendered framing and captions. Do not serve mutable diagnostics directly.
+
+Original checklist:
 
 1. Add regression tests for draft loss before refactoring. `frontend/src/pages/Review.tsx` mixes loading, selection, editing, export and navigation locks. `savingWords` also covers unrelated mutations. Extract request ownership, clip selection, draft, mutations and batch export into separate hooks with explicit operation states. Preserve job-keyed remounts, request cancellation, keyboard shortcuts, failed-request recovery and preview synchronization.
 2. Unify unsaved changes. `frontend/src/components/SplitLayoutEditor.tsx` owns a local draft reset by layout props or a clip switch; caption-only guards do not protect it. Test switching clips, unrelated responses, navigation, refresh and failed saves. Provide Save / Discard / Cancel; do not overwrite newer edits on a late response.
