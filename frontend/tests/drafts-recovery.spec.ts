@@ -41,6 +41,89 @@ async function mockReview(page: Page, failWords = false) {
   return { saves }
 }
 
+async function videoReview(page: Page) {
+  await mockReview(page)
+  await page.route('**/api/jobs/job-1', route => route.fulfill({ json: {
+    ...job, source: { ...job.source, has_video: true },
+  } }))
+  await page.route('**/api/jobs/job-1/clips', route => route.fulfill({ json: [
+    clip, { ...clip, id: 'clip-2', title: 'Second moment' },
+  ] }))
+  await page.goto('/jobs/job-1/clips')
+  const width = page.getByLabel('facecam width (%)')
+  await width.fill('44')
+  return width
+}
+
+test('quick review keeps the rationale and saves decisions without editing controls', async ({ page }) => {
+  await mockReview(page)
+  await page.route('**/api/clips/clip-1', route => route.fulfill({ json: {
+    ...clip, ...route.request().postDataJSON(),
+  } }))
+  await page.goto('/jobs/job-1/clips')
+  await page.getByText('Quick review', { exact: true }).click()
+  await expect(page.getByText(clip.reason)).toBeVisible()
+  await expect(page.getByText('Caption style')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Keep', exact: true }).click()
+  await expect(page.getByText('1 clips · 1 kept')).toBeVisible()
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
+  await page.getByText('Advanced editing').click()
+  await expect(page.getByText('Caption style')).toBeVisible()
+})
+
+test('layout save locks editing until the response and resumes navigation', async ({ page }) => {
+  const width = await videoReview(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/clips/clip-1/layout', async route => {
+    await pending
+    await route.fulfill({ json: { ...clip, layout: route.request().postDataJSON().layout } })
+  })
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('dialog').getByText('Save', { exact: true }).click()
+  await expect(width).toBeDisabled()
+  await expect(page).toHaveURL('/jobs/job-1/clips')
+  release()
+  await expect(page).toHaveURL('/settings')
+})
+
+test('layout drafts guard refresh, clip switches and navigation', async ({ page }) => {
+  const width = await videoReview(page)
+  expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true)
+  await page.getByText('Second moment', { exact: true }).click()
+  const prompt = page.getByRole('dialog')
+  await prompt.getByText('Cancel').click()
+  await expect(width).toHaveValue('44')
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await prompt.getByText('Cancel').click()
+  await expect(width).toHaveValue('44')
+  await page.getByText('Second moment', { exact: true }).click()
+  await prompt.getByText('Discard').click()
+  await expect(width).toHaveValue('30')
+})
+
+test('caption responses and failed layout saves preserve the layout for retry', async ({ page }) => {
+  const width = await videoReview(page)
+  await page.getByRole('button', { name: 'Hello', exact: true }).click()
+  await page.locator('input:focus').fill('Edited')
+  await page.getByText('Save edits', { exact: true }).click()
+  await expect(width).toHaveValue('44')
+  let attempts = 0
+  await page.route('**/api/clips/clip-1/layout', route => {
+    attempts++
+    return attempts === 1 ? route.fulfill({ status: 503, json: { detail: 'Layout unavailable' } })
+      : route.fulfill({ json: { ...clip, layout: route.request().postDataJSON().layout } })
+  })
+  await page.getByText('Second moment', { exact: true }).click()
+  const prompt = page.getByRole('dialog')
+  await prompt.getByText('Save', { exact: true }).click()
+  await expect(prompt).toContainText('Layout unavailable')
+  await expect(width).toHaveValue('44')
+  await prompt.getByText('Save', { exact: true }).click()
+  await expect(width).toHaveValue('30')
+})
+
 test('campaign drafts survive switching and navigation until explicitly discarded', async ({ page }) => {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -78,6 +161,7 @@ test('an active caption edit is guarded before blur and saved with its final val
   expect(prevented).toBe(true)
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await expect(page).toHaveURL('/jobs/job-1/clips')
+  await page.getByRole('dialog').getByText('Cancel').click()
   await page.getByRole('button', { name: 'Save edits' }).click()
   await expect.poll(() => saves.length).toBe(1)
   expect(saves[0].words[0].text).toBe('Corrected')

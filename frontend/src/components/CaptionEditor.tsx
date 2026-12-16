@@ -14,6 +14,7 @@ export function CaptionEditor({
   onChange,
   onSave,
   saving,
+  disabled = saving,
   dirty,
   onDiscard,
 }: {
@@ -21,6 +22,7 @@ export function CaptionEditor({
   onChange: (words: Word[]) => void
   onSave: () => void
   saving: boolean
+  disabled?: boolean
   dirty: boolean
   onDiscard?: () => void
 }) {
@@ -64,7 +66,7 @@ export function CaptionEditor({
             <input
               key={index}
               autoFocus
-              disabled={saving}
+              disabled={disabled}
               value={draft}
               onChange={(e) => {
                 const text = e.target.value
@@ -98,7 +100,7 @@ export function CaptionEditor({
           ) : (
             <button
               key={index}
-              disabled={saving}
+              disabled={disabled}
               onClick={() => {
                 setDraft(word.text)
                 setOriginal(word.text)
@@ -115,11 +117,11 @@ export function CaptionEditor({
       </div>
 
       <div className="mt-4 flex items-center gap-4">
-        <button onClick={() => { if (active.current) commit(active.current.index); onSave() }} disabled={!dirty || saving} className="btn btn-ghost">
+        <button onClick={() => { if (active.current) commit(active.current.index); onSave() }} disabled={!dirty || disabled} className="btn btn-ghost">
           {saving ? 'Saving…' : 'Save edits'}
         </button>
         {dirty && onDiscard && (
-          <button onMouseDown={(e) => e.preventDefault()} onClick={() => { active.current = null; setEditing(null); onDiscard() }} disabled={saving} className="btn btn-quiet">
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => { active.current = null; setEditing(null); onDiscard() }} disabled={disabled} className="btn btn-quiet">
             Discard edits
           </button>
         )}

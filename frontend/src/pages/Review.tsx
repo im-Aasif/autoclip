@@ -1,17 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useBlocker, useParams } from 'react-router-dom'
 
 import {
   api,
   formatBytes,
   formatDuration,
-  type CaptionStyle,
   type Clip,
-  type CropPath,
-  type ExportRecord,
   type Job,
-  type SplitLayout,
-  type Word,
 } from '../api'
 import { CaptionEditor } from '../components/CaptionEditor'
 import { ClipPlayer } from '../components/ClipPlayer'
@@ -20,6 +15,8 @@ import { JobTimings } from '../components/JobTimings'
 import { TrimBar } from '../components/TrimBar'
 import { SplitLayoutEditor } from '../components/SplitLayoutEditor'
 import { AssistedPublish } from '../components/AssistedPublish'
+
+import { useClipDraft, useClipMutations, useReviewExports, useReviewPreview, useReviewSelection } from './useReview'
 
 const RATIOS = ['9:16', '1:1', '16:9'] as const
 
@@ -31,283 +28,81 @@ export function Review() {
 }
 
 function JobReview({ jobId }: { jobId: string | undefined }) {
-  const [job, setJob] = useState<Job | null>(null)
-  const [clips, setClips] = useState<Clip[]>([])
-  const [styles, setStyles] = useState<CaptionStyle[]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [words, setWords] = useState<Word[]>([])
-  const wordsRef = useRef<Word[]>([])
-  const savedWords = useRef<Word[]>([])
-  const dirtyRef = useRef(false)
-  const [transcript, setTranscript] = useState<{ key: string; status: 'loading' | 'error' | 'ready' }>({ key: '', status: 'loading' })
-  const [transcriptRetry, setTranscriptRetry] = useState(0)
-  const [captionPlan, setCaptionPlan] = useState<{ key: string; groups: Word[][] }>()
-  const [cropPath, setCropPath] = useState<CropPath | null>(null)
-  const [wordsDirty, setWordsDirty] = useState(false)
-  const [savingWords, setSavingWords] = useState(false)
-  const [exporting, setExporting] = useState<Set<string>>(new Set())
-  const exportLock = useRef(false)
-  const mutationLock = useRef(false)
-  const mounted = useRef(true)
-  const [batchRunning, setBatchRunning] = useState(false)
-  const [batchResults, setBatchResults] = useState<{ clip: Clip; status: 'pending' | 'rendering' | 'success' | 'failed'; reason?: string; record?: ExportRecord }[]>([])
   const [error, setError] = useState<Error | null>(null)
-  const [renderedPreview, setRenderedPreview] = useState<{ id: string; url: string } | null>(null)
-  const blocker = useBlocker(wordsDirty || savingWords || batchRunning || exporting.size > 0)
+  const selection = useReviewSelection(jobId, setError)
+  const { job, clips, selected, selectedId, setSelectedId, styles } = selection
+  const { operation, mutate, lock } = useClipMutations(selection.patchClip, setError)
+  const draft = useClipDraft(selected, mutate)
+  const { words, wordsDirty, transcript, transcriptReady, transcriptKey, setTranscriptRetry,
+    saveWords, discardWords, layoutDraft, changeLayout, saveLayout, dirty } = draft
+  const { cropPath, captionPlan } = useReviewPreview(selected, transcriptKey, wordsDirty, !!operation)
+  const requireSaved = () => {
+    if (!draft.hasChanges() && !lock.current && !exportLock.current) return true
+    setError(new Error('Save or discard edits and wait for rendering before continuing.'))
+    return false
+  }
+  const { exporting, exportLock, batchRunning, batchResults, renderedPreview, setRenderedPreview,
+    exportClip, exportBatch } = useReviewExports(selection, requireSaved, setError)
+  const busy = !!operation || batchRunning || exporting.size > 0
+  const [quick, setQuick] = useState(false)
+  const [target, setTarget] = useState<string>()
+  const blocker = useBlocker(dirty || busy)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const prompting = !!target || blocker.state === 'blocked'
 
   useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
-
-  useEffect(() => {
-    if (blocker.state !== 'blocked') return
-    setError(new Error(batchRunning || exporting.size > 0 ? 'Wait for rendering to finish before leaving this review.' : 'Save or discard caption edits before leaving this review.'))
-    blocker.reset()
-  }, [blocker, batchRunning, exporting.size])
+    if (prompting) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [prompting])
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current && !savingWords && !batchRunning && exporting.size === 0) return
+      if (!draft.hasChanges() && !lock.current && !exportLock.current) return
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [savingWords, batchRunning, exporting.size])
-
-  const requireSavedWords = () => {
-    if (!dirtyRef.current && !savingWords && !mutationLock.current && !exportLock.current) return true
-    setError(new Error('Save or discard caption edits and wait for rendering before switching clips, trimming, or exporting.'))
-    return false
-  }
-
-  const discardWords = () => {
-    if (!selected || savingWords || mutationLock.current || exportLock.current) return
-    wordsRef.current = savedWords.current
-    dirtyRef.current = false
-    setWords(savedWords.current)
-    setWordsDirty(false)
-    setError(null)
-  }
-
-  useEffect(() => {
-    if (!jobId) return
-    let cancelled = false
-    void Promise.all([api.getJob(jobId), api.listClips(jobId), api.captionStyles()])
-      .then(([loadedJob, loadedClips, loadedStyles]) => {
-        if (cancelled) return
-        setJob(loadedJob)
-        setClips(loadedClips)
-        setStyles(loadedStyles)
-        setSelectedId(loadedClips[0]?.id ?? null)
-      })
-      .catch((err) => { if (!cancelled) setError(err as Error) })
-    return () => { cancelled = true }
-  }, [jobId])
-
-  const selected = useMemo(
-    () => clips.find((clip) => clip.id === selectedId) ?? null,
-    [clips, selectedId],
-  )
-  const transcriptKey = selected ? `${selected.id}:${selected.start_s}:${selected.end_s}` : ''
-  const transcriptReady = transcript.key === transcriptKey && transcript.status === 'ready'
+  }, [draft, lock, exportLock])
 
   useEffect(() => { setRenderedPreview(null) },
     [selected?.id, selected?.start_s, selected?.end_s, selected?.ratio,
-      selected?.caption_style, selected?.layout, wordsDirty])
+      selected?.caption_style, selected?.layout, wordsDirty, layoutDraft, setRenderedPreview])
 
-  useEffect(() => {
-    if (!selected) return
-    let cancelled = false
-    const key = transcriptKey
-    setTranscript({ key, status: 'loading' })
-    dirtyRef.current = false
-    wordsRef.current = []
-    savedWords.current = []
-    setWordsDirty(false)
-    setWords([])
-    api
-      .getClipWords(selected.id)
-      .then((loaded) => { if (!cancelled) {
-        wordsRef.current = loaded
-        savedWords.current = loaded
-        setWords(loaded)
-        setTranscript({ key, status: 'ready' })
-      } })
-      .catch(() => { if (!cancelled) setTranscript({ key, status: 'error' }) })
-    return () => { cancelled = true }
-  }, [transcriptKey, transcriptRetry])
-
-  useEffect(() => {
-    if (!selected) return
-    let cancelled = false
-    setCropPath(null)
-    // 404 is expected for audio-only sources and jobs that never reframed; the
-    // player falls back to a centre crop, matching what the renderer does.
-    api
-      .getCropPath(selected.id)
-      .then((loaded) => { if (!cancelled) setCropPath(loaded) })
-      .catch(() => { if (!cancelled) setCropPath(null) })
-    return () => { cancelled = true }
-  }, [selected?.id, selected?.start_s, selected?.end_s, selected?.ratio])
-
-  const patchClip = useCallback((updated: Clip) => {
-    setClips((current) => current.map((clip) => (clip.id === updated.id ? updated : clip)))
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    setCaptionPlan(undefined)
-    if (!selected || wordsDirty || savingWords) return
-    void api.getCaptionPlan(selected.id).then((plan) => {
-      if (!cancelled) setCaptionPlan({ key: transcriptKey, groups: plan.groups })
-    }).catch(() => undefined)
-    return () => { cancelled = true }
-  }, [selected?.id, selected?.start_s, selected?.end_s, selected?.ratio,
-      selected?.caption_style, wordsDirty, savingWords])
-
-  const setStatus = async (clip: Clip, status: Clip['status']) => {
-    if (!requireSavedWords()) return
-    mutationLock.current = true
-    setSavingWords(true)
-    try {
-      patchClip(await api.patchClip(clip.id, { status }))
-    } catch (err) {
-      setError(err as Error)
-    } finally {
-      mutationLock.current = false
-      setSavingWords(false)
+  const finish = async (choice: 'save' | 'discard' | 'cancel') => {
+    if (choice === 'cancel') {
+      if (blocker.state === 'blocked') blocker.reset()
+      setTarget(undefined)
+      return
     }
-  }
-
-  const commitTrim = async (start: number, end: number) => {
-    if (!selected || !requireSavedWords()) return false
-    mutationLock.current = true
-    setSavingWords(true)
-    try {
-      const updated = await api.patchClip(selected.id, { start_s: start, end_s: end })
-      patchClip(updated)
-      return { start: updated.start_s, end: updated.end_s }
-    } catch (err) {
-      setError(err as Error)
-      return false
-    } finally {
-      mutationLock.current = false
-      setSavingWords(false)
-    }
-  }
-
-  const saveWords = async () => {
-    if (!selected || !transcriptReady || savingWords || mutationLock.current || exportLock.current) return
-    mutationLock.current = true
-    setSavingWords(true)
-    try {
-      const submitted = wordsRef.current
-      patchClip(await api.patchCaptions(selected.id, { words: submitted }))
-      savedWords.current = submitted
-      dirtyRef.current = false
-      setWordsDirty(false)
-      setError(null)
-    } catch (err) {
-      setError(err as Error)
-    } finally {
-      mutationLock.current = false
-      setSavingWords(false)
-    }
-  }
-
-  const setStyle = async (clip: Clip, styleKey: string) => {
-    if (!requireSavedWords()) return
-    mutationLock.current = true
-    setSavingWords(true)
-    try {
-      patchClip(await api.patchCaptions(clip.id, { caption_style: styleKey }))
-    } catch (err) {
-      setError(err as Error)
-    } finally {
-      mutationLock.current = false
-      setSavingWords(false)
-    }
-  }
-
-  const setRatio = async (clip: Clip, ratio: string) => {
-    if (!requireSavedWords()) return
-    mutationLock.current = true
-    setSavingWords(true)
-    try {
-      patchClip(await api.patchCaptions(clip.id, { ratio }))
-    } catch (err) {
-      setError(err as Error)
-    } finally {
-      mutationLock.current = false
-      setSavingWords(false)
-    }
-  }
-
-  const saveLayout = async (clip: Clip, layout: SplitLayout | null) => {
-    if (!requireSavedWords()) return
-    mutationLock.current = true
-    setSavingWords(true)
-    try { patchClip(await api.setLayout(clip.id, layout)); setError(null) }
-    catch (err) { setError(err as Error) }
-    finally { mutationLock.current = false; setSavingWords(false) }
-  }
-
-  const renderClip = async (clip: Clip) => {
-    setExporting((current) => new Set(current).add(clip.id))
-    try {
-      const rendered = await api.exportClip(clip.id, clip.ratio, clip.caption_style)
-      setClips((current) => current.map((item) => item.id === clip.id
-        ? { ...item, status: 'exported', exports: [rendered, ...item.exports.filter((record) => record.id !== rendered.id)] }
-        : item))
-      if (clip.id === selectedId) setRenderedPreview({ id: clip.id, url: rendered.download_url })
-      return rendered
-    } finally {
-      setExporting((current) => {
-        const next = new Set(current)
-        next.delete(clip.id)
-        return next
-      })
-    }
-  }
-
-  const exportClip = async (clip: Clip) => {
-    if (!requireSavedWords()) return
-    exportLock.current = true
-    setError(null)
-    try { await renderClip(clip) }
-    catch (err) { setError(err instanceof Error ? err : new Error(String(err))) }
-    finally { exportLock.current = false }
-  }
-
-  const exportBatch = async (targets: Clip[], retry = false) => {
-    if (!targets.length || !requireSavedWords()) return
-    exportLock.current = true
-    setBatchRunning(true)
-    setError(null)
-    if (retry) {
-      const ids = new Set(targets.map((clip) => clip.id))
-      setBatchResults((current) => current.map((item) => ids.has(item.clip.id) ? { ...item, status: 'pending', reason: undefined } : item))
+    if (lock.current || exportLock.current) return
+    if (choice === 'save') {
+      if (wordsDirty && !await saveWords()) return
+      if (layoutDraft && !await saveLayout(layoutDraft)) return
+      if (draft.hasChanges()) return
     } else {
-      setBatchResults(targets.map((clip) => ({ clip, status: 'pending' })))
+      discardWords()
+      changeLayout()
     }
-    try {
-      for (const clip of targets) {
-        if (!mounted.current) break
-        setBatchResults((current) => current.map((item) => item.clip.id === clip.id ? { ...item, status: 'rendering' } : item))
-        try {
-          const record = await renderClip(clip)
-          setBatchResults((current) => current.map((item) => item.clip.id === clip.id ? { ...item, clip, status: 'success', reason: undefined, record } : item))
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err)
-          setBatchResults((current) => current.map((item) => item.clip.id === clip.id ? { ...item, status: 'failed', reason } : item))
-        }
-      }
-    } finally {
-      exportLock.current = false
-      setBatchRunning(false)
-    }
+    setError(null)
+    if (blocker.state === 'blocked') blocker.proceed()
+    else if (target) setSelectedId(target)
+    setTarget(undefined)
+  }
+
+  const setStatus = (clip: Clip, status: Clip['status']) => {
+    if (requireSaved()) void mutate('status', () => api.patchClip(clip.id, { status }))
+  }
+  const commitTrim = async (start: number, end: number) => {
+    if (!selected || !requireSaved()) return false
+    const updated = await mutate('trim', () => api.patchClip(selected.id, { start_s: start, end_s: end }))
+    return updated ? { start: updated.start_s, end: updated.end_s } : false
+  }
+  const setStyle = (clip: Clip, caption_style: string) => {
+    if (requireSaved()) void mutate('style', () => api.patchCaptions(clip.id, { caption_style }))
+  }
+  const setRatio = (clip: Clip, ratio: string) => {
+    if (requireSaved()) void mutate('ratio', () => api.patchCaptions(clip.id, { ratio }))
   }
 
   const keptCount = clips.filter((clip) => clip.status === 'kept').length
@@ -328,9 +123,25 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
 
   return (
     <div className="pt-10">
+      <dialog ref={dialog} aria-label="Unsaved changes" onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) void finish('cancel')
+      }} className="m-auto max-w-md bg-ink-900 p-6 text-ink-100 backdrop:bg-black/70">
+        <p>{busy ? 'Wait for the current operation to finish.' : dirty ? 'Save changes before leaving this clip?' : 'Continue leaving this clip?'}</p>
+        {prompting && error && <ErrorNote error={error} />}
+        <div className="mt-4 flex gap-2">
+          <button className="btn btn-primary" disabled={busy} onClick={() => finish('save')}>{dirty ? 'Save' : 'Continue'}</button>
+          {dirty && <button className="btn btn-ghost" disabled={busy} onClick={() => finish('discard')}>Discard</button>}
+          <button className="btn btn-ghost" disabled={busy} onClick={() => finish('cancel')}>Cancel</button>
+        </div>
+      </dialog>
+      {layoutDraft && <div className="flex items-center gap-3 text-sm text-ink-200">
+        Unsaved split layout
+        <button className="btn btn-ghost" disabled={busy} onClick={() => changeLayout()}>Discard layout edits</button>
+      </div>}
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-ink-800 pb-5">
         <div className="min-w-0">
-          <Link to="/" onClick={(event) => { if (!requireSavedWords()) event.preventDefault() }}
+          <Link to="/"
             className="eyebrow transition-colors hover:text-sodium-500">
             ← All jobs
           </Link>
@@ -343,7 +154,11 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
           <span className="numeric text-xs text-ink-500">
             {clips.length} clips · {keptCount} kept
           </span>
-          <button onClick={() => exportBatch(clips.filter((clip) => clip.status === 'kept'))} disabled={keptCount === 0 || wordsDirty || savingWords || batchRunning || exporting.size > 0}
+          <button type="button" className="btn btn-ghost" disabled={dirty || busy}
+            onClick={() => setQuick(!quick)}>
+            {quick ? 'Advanced editing' : 'Quick review'}
+          </button>
+          <button onClick={() => exportBatch(clips.filter((clip) => clip.status === 'kept'))} disabled={keptCount === 0 || dirty || busy}
             className="btn btn-primary">
             Export kept
           </button>
@@ -364,23 +179,18 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
             {item.status === 'failed' && !retryTargets.some((clip) => clip.id === item.clip.id) && ' (not kept or already exported; excluded from retry)'}
           </li>)}
         </ul>
-        {batchResults.some((item) => item.status === 'failed') && <button className="btn btn-ghost mt-3" disabled={!retryTargets.length || batchRunning || exporting.size > 0 || wordsDirty || savingWords} onClick={() => exportBatch(retryTargets, true)}>Retry failed</button>}
+        {batchResults.some((item) => item.status === 'failed') && <button className="btn btn-ghost mt-3" disabled={!retryTargets.length || dirty || busy} onClick={() => exportBatch(retryTargets, true)}>Retry failed</button>}
       </section>}
 
       <AssistedPublish clips={clips} />
 
       {job.warnings?.map((warning, i) => <p key={i} className="mt-4 border-l-2 border-sodium-600 pl-4 text-sm text-ink-300">{warning}</p>)}
 
-      {job.campaign && <CampaignReview disabled={batchRunning || exporting.size > 0 || savingWords} campaign={job.campaign} selected={selected} onReviewChange={async (status) => {
-        if (!selected || !requireSavedWords()) return
-        mutationLock.current = true
-        setSavingWords(true)
-        try { patchClip(await api.patchClip(selected.id, { visual_review_status: status })) }
-        catch (err) { setError(err as Error) }
-        finally { mutationLock.current = false; setSavingWords(false) }
+      {job.campaign && <CampaignReview disabled={busy} campaign={job.campaign} selected={selected} onReviewChange={async (status) => {
+        if (selected && requireSaved()) await mutate('review', () => api.patchClip(selected.id, { visual_review_status: status }))
       }} />}
 
-      {error && (
+      {!prompting && error && (
         <div className="mt-6 max-w-3xl">
           <ErrorNote error={error} onDismiss={() => setError(null)} />
         </div>
@@ -400,8 +210,11 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                     clip={clip}
                     index={index}
                     selected={clip.id === selectedId}
-                    disabled={batchRunning || exporting.size > 0 || savingWords}
-                    onSelect={() => { if (requireSavedWords()) setSelectedId(clip.id) }}
+                    disabled={busy}
+                    onSelect={() => { if (clip.id !== selectedId) {
+                      if (draft.hasChanges()) setTarget(clip.id)
+                      else if (requireSaved()) setSelectedId(clip.id)
+                    } }}
                     onKeep={() =>
                       setStatus(clip, clip.status === 'kept' ? 'candidate' : 'kept')
                     }
@@ -425,10 +238,10 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   endS={renderedPreview?.id === selected.id ? selected.duration_s : selected.end_s}
                   words={renderedPreview?.id === selected.id || !transcriptReady ? [] : words}
                   style={renderedPreview?.id === selected.id ? undefined : activeStyle}
-                  ratio={selected.ratio}
+                  ratio={layoutDraft ? '9:16' : selected.ratio}
                   cropPath={renderedPreview?.id === selected.id ? null : cropPath}
                   captionGroups={renderedPreview?.id === selected.id || !transcriptReady ? [] : captionPlan?.key === transcriptKey ? captionPlan.groups : undefined}
-                  layout={renderedPreview?.id === selected.id ? null : selected.layout}
+                  layout={renderedPreview?.id === selected.id ? null : layoutDraft ?? selected.layout}
                 />
                 <p className="text-xs text-ink-500">
                   {renderedPreview?.id === selected.id
@@ -440,9 +253,9 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                     Return to source preview
                   </button>
                 )}
-                <TrimBar
+                {!quick && <TrimBar
                   key={`trim:${selected.id}`}
-                  disabled={wordsDirty || savingWords || batchRunning || exporting.size > 0}
+                  disabled={dirty || busy}
                   words={transcriptReady ? words : []}
                   startS={selected.start_s}
                   endS={selected.end_s}
@@ -450,7 +263,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   originalEnd={selected.end_s}
                   sourceDuration={job.source?.duration_s}
                   onCommit={commitTrim}
-                />
+                />}
               </>
             )}
           </section>
@@ -471,6 +284,18 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   )}
                 </div>
 
+                {quick ? (
+                  <div className="flex gap-3">
+                    <button className="btn btn-primary" disabled={busy}
+                      onClick={() => setStatus(selected, selected.status === 'kept' ? 'candidate' : 'kept')}>
+                      {selected.status === 'kept' ? 'Unkeep' : 'Keep'}
+                    </button>
+                    <button className="btn btn-ghost" disabled={busy}
+                      onClick={() => setStatus(selected, selected.status === 'discarded' ? 'candidate' : 'discarded')}>
+                      {selected.status === 'discarded' ? 'Restore' : 'Reject'}
+                    </button>
+                  </div>
+                ) : <>
                 {!transcriptReady ? transcript.key === transcriptKey && transcript.status === 'error' ? (
                   <div role="alert" className="text-sm text-ink-400">
                     <p>Could not load the transcript.</p>
@@ -478,17 +303,12 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   </div>
                 ) : <p role="status" className="text-sm text-ink-500">Loading transcript…</p> : <CaptionEditor
                   key={transcriptKey}
-                    onDiscard={discardWords}
+                  onDiscard={discardWords}
                   words={words}
-                  onChange={(next) => {
-                    wordsRef.current = next
-                    const dirty = JSON.stringify(next) !== JSON.stringify(savedWords.current)
-                    dirtyRef.current = dirty
-                    setWords(next)
-                    setWordsDirty(dirty)
-                  }}
+                  onChange={draft.changeWords}
                   onSave={saveWords}
-                  saving={savingWords || batchRunning || exporting.size > 0}
+                  saving={operation === 'captions'}
+                  disabled={busy}
                   dirty={wordsDirty}
                 />}
 
@@ -499,7 +319,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                       <button
                         key={style.key}
                         onClick={() => setStyle(selected, style.key)}
-                        disabled={batchRunning || exporting.size > 0 || savingWords}
+                        disabled={busy}
                         className={[
                           'block w-full border-l-2 py-2 pl-3 text-left transition-colors duration-200',
                           style.key === selected.caption_style
@@ -523,7 +343,7 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                       <button
                         key={ratio}
                         onClick={() => setRatio(selected, ratio)}
-                        disabled={batchRunning || exporting.size > 0 || savingWords || (!!selected.layout && ratio !== '9:16')}
+                        disabled={busy || (!!selected.layout && ratio !== '9:16')}
                         className={[
                           'numeric btn',
                           ratio === selected.ratio ? 'btn-primary' : 'btn-ghost',
@@ -535,12 +355,13 @@ function JobReview({ jobId }: { jobId: string | undefined }) {
                   </div>
                 </div>
 
-                {jobId && job.source?.has_video && <SplitLayoutEditor key={selected.id} src={api.mediaUrl(jobId)} startS={selected.start_s} endS={selected.end_s} layout={selected.layout} disabled={wordsDirty || savingWords || batchRunning || exporting.size > 0} onSave={(layout) => void saveLayout(selected, layout)} />}
+                {jobId && job.source?.has_video && <SplitLayoutEditor key={selected.id} src={api.mediaUrl(jobId)} startS={selected.start_s} endS={selected.end_s} layout={selected.layout} draft={layoutDraft} onChange={changeLayout} disabled={busy} onSave={saveLayout} />}
+                </>}
 
                 <div className="border-t border-ink-800 pt-6">
                   <button
                     onClick={() => exportClip(selected)}
-                    disabled={batchRunning || exporting.size > 0 || wordsDirty || savingWords}
+                    disabled={dirty || busy}
                     className="btn btn-primary w-full"
                   >
                     {exporting.has(selected.id) ? 'Rendering…' : 'Export this clip'}
