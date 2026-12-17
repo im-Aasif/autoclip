@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref } from 'vue'
+import { readSettings } from './useSettings'
 import { useRouter } from 'vue-router'
 import { api, reference, useList, type JobSettingsOverrides } from './shared'
 
@@ -7,7 +8,7 @@ const router = useRouter()
 const providers = useList(api.providerStatus)
 const enabled = ref(false)
 const campaigns = useList(async () => {
-  enabled.value = (await api.getSettings()).campaign_features_enabled
+  enabled.value = (await readSettings()).campaign_features_enabled
   if (!enabled.value) return []
   return (await api.listCampaigns()).filter(c => c.status === 'active')
 })
