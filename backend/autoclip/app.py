@@ -137,10 +137,12 @@ def _mount_frontend(app: FastAPI) -> None:
         candidate = (directory / full_path).resolve()
         if not candidate.is_relative_to(directory.resolve()):
             return JSONResponse(status_code=404, content={"detail": "Not found."})
-        if full_path and candidate.is_file():
+        index = directory / "index.html"
+        if full_path and candidate.is_file() and candidate != index.resolve():
             return FileResponse(candidate)
 
-        return FileResponse(directory / "index.html")
+        # Revalidate the entry point after upgrades, not the hashed Vite assets.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     log.info("Serving the frontend from %s", directory)
 

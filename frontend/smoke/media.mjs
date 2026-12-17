@@ -9,6 +9,7 @@ try {
   await page.goto(process.argv[2] + '/jobs/sample/clips')
   const player = page.locator('.player video')
   const canvas = page.locator('.player canvas')
+  await page.getByRole('button', { name: 'Captions', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Sample', exact: true })).toBeVisible()
   await expect.poll(() => player.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2)
   await page.getByRole('button', { name: 'Play', exact: true }).click()
@@ -59,6 +60,7 @@ try {
     console.log('Verified preview and export:', expected)
   }
   await compare('red')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByText('Save split layout').click()
   await expect(page.getByText('Use standard layout')).toBeVisible()
   await compare('blue')

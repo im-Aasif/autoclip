@@ -353,6 +353,7 @@ export const api = {
   deleteSecret: (key: string) =>
     request<void>(`/api/settings/secrets/${key}`, { method: 'DELETE' }),
 
+  thumbnailUrl: (jobId: string) => `/api/jobs/${jobId}/thumbnail`,
   mediaUrl: (jobId: string) => `/api/jobs/${jobId}/media`,
 }
 

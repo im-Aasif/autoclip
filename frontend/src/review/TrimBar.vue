@@ -64,7 +64,9 @@ function finish(e: PointerEvent) {
   <div class="px-3">
     <div ref="track" class="track" @pointerdown.self="emit('seek', time($event))">
       <div class="interval" :style="{ left: position(value('start_s')), right: `calc(100% - ${position(value('end_s'))})` }" />
-      <i v-for="(word, i) in words" :key="i" :style="{ left: position(word.start) }" />
+      <div class="speech" aria-hidden="true">
+        <i v-for="(word, i) in words" :key="i" :style="{ left: position(word.start), width: (word.end-word.start)*100/(high-low)+'%' }" />
+      </div>
       <i class="cursor" :style="{ left: position(props.time) }" />
       <div v-for="edge in edges" :key="edge" role="slider" tabindex="0" class="handle"
            :aria-label="edge === 'start_s' ? 'Start of clip' : 'End of clip'" :aria-disabled="disabled"
@@ -78,9 +80,11 @@ function finish(e: PointerEvent) {
 </template>
 
 <style scoped>
-.track { position: relative; height: 32px; margin: 6px 0; background: var(--line); cursor: crosshair; }
+.track { position: relative; height: 52px; border-radius: 6px; margin: 6px 0; background: #24292c; cursor: crosshair; }
 .interval, i { position: absolute; inset-block: 0; background: #275246; pointer-events: none; }
-i { width: 1px; background: #ffffff55; inset-block: 6px; }
+.speech { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.interval { border-block: 1px solid var(--accent); background: #91e7bf10; }
+i { min-width: 1px; background: repeating-linear-gradient(to right,#75b9a2 0 2px,transparent 2px 4px); inset-block: 10px; border-right: 2px solid #24292c; }
 .cursor { width: 2px; background: white; inset-block: 0; }
-.handle { position: absolute; inset-block: -3px; width: 14px; transform: translateX(-50%); background: var(--accent); border-radius: 4px; cursor: ew-resize; touch-action: none; }
+.handle { position: absolute; inset-block: -3px; width: 10px; transform: translateX(-50%); background: var(--accent); border-radius: 4px; cursor: ew-resize; touch-action: none; }
 </style>

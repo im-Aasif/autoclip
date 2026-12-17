@@ -50,6 +50,7 @@ async function videoReview(page: Page) {
     clip, { ...clip, id: 'clip-2', title: 'Second moment' },
   ] }))
   await page.goto('/jobs/job-1/clips')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const width = page.getByLabel('facecam width (%)')
   await width.fill('44')
   return width
@@ -69,6 +70,7 @@ test('quick review keeps the rationale and saves decisions without editing contr
   await page.getByRole('button', { name: 'Reject', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
   await page.getByText('Advanced editing').click()
+  await page.getByRole('button', { name: 'Captions', exact: true }).click()
   await expect(page.getByText('Caption style')).toBeVisible()
 })
 
@@ -105,6 +107,7 @@ test('layout drafts guard refresh, clip switches and navigation', async ({ page 
 
 test('caption responses and failed layout saves preserve the layout for retry', async ({ page }) => {
   const width = await videoReview(page)
+  await page.getByRole('button', { name: 'Captions', exact: true }).click()
   await page.getByRole('button', { name: 'Hello', exact: true }).click()
   await page.locator('input:focus').fill('Edited')
   await page.getByText('Save edits', { exact: true }).click()
@@ -127,6 +130,7 @@ test('caption responses and failed layout saves preserve the layout for retry', 
 test('an active caption edit is guarded before blur and saved with its final value', async ({ page }) => {
   const { saves } = await mockReview(page)
   await page.goto('/jobs/job-1/clips')
+  await page.getByRole('button', { name: 'Captions', exact: true }).click()
   await page.getByRole('button', { name: 'Hello', exact: true }).click()
   const input = page.locator('input:focus')
   await input.fill('Corrected')
@@ -147,6 +151,7 @@ test('an active caption edit is guarded before blur and saved with its final val
 test('transcript fetch failure is visible and retry loads words', async ({ page }) => {
   await mockReview(page, true)
   await page.goto('/jobs/job-1/clips')
+  await page.getByRole('button', { name: 'Captions', exact: true }).click()
   await expect(page.getByText('Could not load the transcript.')).toBeVisible()
   await expect(page.getByText('No transcript for this clip yet.')).not.toBeVisible()
   await page.getByRole('button', { name: 'Retry transcript' }).click()
@@ -167,6 +172,7 @@ test('a delayed transcript cannot overwrite the next clip', async ({ page }) => 
   await page.goto('/jobs/job-1/clips')
   await started
   await page.getByRole('button', { name: 'Select clip 2: Second' }).click()
+  await page.getByRole('button', { name: 'Captions', exact: true }).click()
   const current = page.getByRole('button', { name: 'Goodbye' })
   await expect(current).toBeVisible()
   const response = page.waitForResponse('**/api/clips/clip-1/words')

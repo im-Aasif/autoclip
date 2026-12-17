@@ -156,7 +156,7 @@ defineExpose({ seek, toggle })
         </div>
       </button>
     </div>
-    <div class="flex gap-2 items-center flex-wrap">
+    <div class="transport flex gap-3 justify-center items-center flex-wrap">
       <button @click="toggle">{{ playing ? 'Pause' : 'Play' }}</button>
       <small>{{ formatTimecode(time) }}</small>
       <button @click="muted = !muted">{{ muted ? 'Unmute' : 'Mute' }}</button>
@@ -169,8 +169,10 @@ defineExpose({ seek, toggle })
 
 <style scoped>
 .player { min-height: 0; display: grid; grid-template-rows: minmax(0,1fr) auto; gap: 8px; }
-.viewport { container-type: size; display: grid; place-items: center; grid-template: 100% / 100%; }
-.screen { container-type: size; position: relative; background: black; padding: 0; border: 0; }
+.transport { font-variant-numeric: tabular-nums; }
+.transport button { padding: 5px 12px; border-radius: 20px; font-size: 13px; }
+.viewport { background: radial-gradient(ellipse,#22292c,transparent 70%); container-type: size; display: grid; place-items: center; grid-template: 100% / 100%; }
+.screen { box-shadow: 0 10px 34px #0008; overflow: hidden; border-radius: 6px; container-type: size; position: relative; background: black; padding: 0; border: 0; }
 canvas { width: 100%; height: 100%; }
 .caption { position: absolute; inset-inline: 5%; font-weight: 600; line-height: 1.15; }
 input { width: 72px; }

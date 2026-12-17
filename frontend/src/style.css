@@ -2,27 +2,35 @@
 
 :root {
   color-scheme: dark;
-  --canvas: #101216;
-  --panel: #191d23;
-  --line: #323943;
-  --accent: #87e5c4;
-  --muted: #abb6c5;
+  --canvas: #101214;
+  --panel: #171a1d;
+  --line: #2c3034;
+  --accent: #9ae6c5;
+  --muted: #a3aab3;
+  --ink: #f2f4f6;
   background: var(--canvas);
-  color: #eef2f8;
-  font: 14px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  font: 14px/1.45 'Segoe UI', system-ui, sans-serif;
   --spacing: 4px;
 }
-* { border-color: var(--line); }
-h1 { font-size: 22px; font-weight: 650; }
-small, .muted { color: var(--muted); font-size: 13px; }
+* { border-color: var(--line); scrollbar-width: thin; }
+h1 { font-size: 22px; font-weight: 650; letter-spacing: -.5px; }
+small, time, .muted { color: var(--muted); font-size: 13px; }
 span, a:hover { color: var(--accent); }
-button, .primary { cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; }
-button:hover { background: var(--line); }
-.primary, .primary:hover { color: var(--canvas); background: var(--accent); font-weight: 650; white-space: nowrap; }
-.primary:hover { filter: brightness(1.1); }
+button, .primary { cursor: pointer; border: 1px solid #393e43; border-radius: 8px; padding: 9px 14px; font-weight: 550; }
+button:hover:not(:disabled) { background: #ffffff0d; }
+button:disabled { cursor: default; opacity: .6; }
+.primary, .primary:hover, button.primary:hover:not(:disabled) { color: #10291e; background: var(--accent); font-weight: 650; white-space: nowrap; }
+.primary:hover { filter: brightness(1.05); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .panel { background: var(--panel); overflow-wrap: anywhere; }
-.row { display: grid; grid-template-columns: minmax(0,1fr) 144px 184px 104px; padding: 16px; border-bottom: 1px solid var(--line); }
+.badge { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 6px; background: #282d32; color: #b5bcc6; width: max-content; }
+.badge.done { color: var(--accent); background: #20352f; }
+.masthead { display: flex; align-items: center; gap: 24px; height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
+.brand { font-size: 19px; font-weight: 720; letter-spacing: -.7px; display: flex; align-items: center; gap: 9px; margin-right: 8px; }
+.masthead a:not(.brand) { height: 100%; display: grid; place-items: center; border-bottom: 2px solid transparent; font-weight: 550; color: var(--muted); }
+.masthead a:not(.brand):hover { color: var(--ink); }
+.masthead a:not(.brand)[aria-current=page] { border-color: var(--accent); color: var(--accent); }
 .workspace {
   --rail: 248px;
   --inspector: 320px;
@@ -31,10 +39,7 @@ button:hover { background: var(--line); }
   height: calc(100dvh - 56px);
   grid-template: minmax(0,1fr) 64px / var(--rail) minmax(0,1fr) auto;
 }
-.cut { display: block; width: 100%; text-align: left; margin-top: 8px; border-color: transparent; }
-.cut small { display: block; margin-bottom: 4px; }
-.cut[aria-pressed=true] { border-color: var(--accent); background: #203531; }
-.stage { display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 16px; padding: 20px; }
+.stage { display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 14px; padding: 16px 24px; min-width: 0; background: #0e1012; }
 video { width: 100%; height: 100%; min-height: 0; background: black; }
 aside { width: var(--inspector); }
 footer { grid-column: 1 / -1; }
@@ -42,11 +47,11 @@ footer { grid-column: 1 / -1; }
   .workspace { --rail: 288px; --inspector: 352px; }
 }
 @media (max-width: 1199px) {
-  aside { position: absolute; inset: 0 0 64px auto; box-shadow: -12px 0 32px #0006; }
+  aside { position: absolute; inset: 0 0 64px auto; box-shadow: -20px 0 40px #0007; }
 }
 @media (max-width: 899px) {
-  .workspace { grid-template: 26% minmax(0,1fr) 64px / minmax(0,1fr); }
+  .workspace { grid-template: 22% minmax(0,1fr) 64px / minmax(0,1fr); }
+  .masthead { padding: 0 12px; gap: 14px; }
+  .stage { padding: 10px; gap: 8px; }
   aside { max-width: 100%; }
-  .row { grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
-  .row time { display: none; }
 }
