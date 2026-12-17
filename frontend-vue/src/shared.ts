@@ -1,12 +1,6 @@
 import { ref, shallowRef } from 'vue'
 export { api, type Clip, type Campaign, type JobSettingsOverrides } from '../../frontend/src/api'
 
-export function reference(path: string) {
-  const url = new URL(location.href)
-  url.port = '5173'
-  return url.origin + path
-}
-
 // Each keyed page owns one request at a time.
 export function useList<T>(fetchItems: () => Promise<T[]>) {
   const items = shallowRef<T[]>([])

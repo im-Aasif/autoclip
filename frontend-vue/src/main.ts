@@ -7,7 +7,6 @@ import Campaigns from './Campaigns.vue'
 import Projects from './Projects.vue'
 import Progress from './Progress.vue'
 import Review from './Review.vue'
-import { reference } from './shared'
 import './style.css'
 
 const router = createRouter({
@@ -19,10 +18,7 @@ const router = createRouter({
     { path: '/projects', component: Projects },
     { path: '/jobs/:jobId', component: Progress, props: true },
     { path: '/jobs/:jobId/clips', component: Review, props: true },
-    { path: '/:pathMatch(.*)*', beforeEnter(to) {
-      location.replace(reference(to.fullPath))
-      return false
-    }, component: Projects },
+    { path: '/:pathMatch(.*)*', redirect: '/projects' },
   ],
 })
 createApp(App).use(router).mount('#app')
