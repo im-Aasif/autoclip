@@ -165,7 +165,11 @@ Keys are stored in the operating system's keyring when available. If a keyring i
 To download captions separately, enable **Also write an .srt sidecar** in
 **Settings → Export** before rendering. If the clip has timed captions, its
 export will offer an SRT download alongside the MP4. **Export kept** reports
-the result for each clip and lets you retry only the failed ones.
+the result for each clip and lets you retry only the failed ones. Once the queue
+confirms your export, you can leave or close the tab; the local server continues
+rendering. Reopen Review for progress, cancel or retry. Keep the server running,
+or restart it to resume interrupted requests. Retry uses the saved clip snapshot;
+export again to include newer edits.
 
 On the review screen, the trim handles can also be adjusted with the keyboard.
 Tab to a handle and use the arrow keys to move it; the current time and allowed

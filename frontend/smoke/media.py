@@ -105,7 +105,7 @@ def seed(root: Path) -> None:
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as home, socket.socket() as sock:
-        os.environ.update(AUTOCLIP_HOME=home, AUTOCLIP_NO_WORKER="1")
+        os.environ.update(AUTOCLIP_HOME=home, AUTOCLIP_NO_WORKER="0")
         config.get_secret = lambda *_args, **_kwargs: None
         seed(Path(home))
         sock.bind(("127.0.0.1", 0))

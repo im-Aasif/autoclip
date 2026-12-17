@@ -142,6 +142,32 @@ def _migration_v7(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE jobs ADD COLUMN selection_cuts_json TEXT NOT NULL DEFAULT '{}'")
 
 
+def _migration_v8(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE clips ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+    conn.execute("ALTER TABLE exports ADD COLUMN snapshot_json TEXT")
+    conn.execute("""
+        CREATE TABLE export_tasks (
+            id TEXT PRIMARY KEY,
+            clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+            job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            request_key TEXT UNIQUE,
+            snapshot_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued'
+                CHECK (status IN ('queued','running','done','failed','cancelled')),
+            progress REAL NOT NULL DEFAULT 0,
+            stage TEXT NOT NULL DEFAULT 'queued',
+            error TEXT,
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            export_id TEXT REFERENCES exports(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX idx_export_tasks_queue ON export_tasks(status, created_at)")
+    conn.execute("CREATE INDEX idx_export_tasks_job ON export_tasks(job_id, created_at)")
+
+
 #: Ordered migrations. Index + 1 is the resulting ``user_version``.
 #: Append only — never edit a migration that has shipped.
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
@@ -152,6 +178,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _migration_v5,
     _migration_v6,
     _migration_v7,
+    _migration_v8,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

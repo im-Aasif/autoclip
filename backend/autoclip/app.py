@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, db, paths
 from .api import api_router
 from .jobs.events import broker
+from .jobs.exports import queue as export_queue
 from .jobs.queue import queue
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     worker_enabled = os.environ.get(ENV_NO_WORKER) != "1"
     if worker_enabled:
         await queue.start()
+        await export_queue.start()
     else:
         log.info("Job worker disabled by %s=1.", ENV_NO_WORKER)
 
@@ -65,7 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         if worker_enabled:
-            await queue.stop()
+            await asyncio.gather(queue.stop(), export_queue.stop())
 
 
 def create_app() -> FastAPI:

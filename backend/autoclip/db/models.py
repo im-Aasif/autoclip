@@ -146,6 +146,7 @@ class Clip:
     reason: str = ""
     status: ClipStatus = "candidate"
     user_trimmed: bool = False
+    revision: int = 0
     visual_review_required: bool = False
     visual_review_status: str = "pending"
     created_at: str = field(default_factory=utcnow)
@@ -170,6 +171,7 @@ class Clip:
             reason=row["reason"],
             status=row["status"],
             user_trimmed=bool(row["user_trimmed"]),
+            revision=row["revision"],
             visual_review_required=bool(row["visual_review_required"]),
             visual_review_status=row["visual_review_status"],
             created_at=row["created_at"],
@@ -206,6 +208,7 @@ class Export:
     ratio: str = "9:16"
     style: str = "bold_pop"
     size_bytes: int = 0
+    snapshot: dict[str, Any] | None = None
     created_at: str = field(default_factory=utcnow)
 
     @classmethod
@@ -217,5 +220,6 @@ class Export:
             ratio=row["ratio"],
             style=row["style"],
             size_bytes=row["size_bytes"],
+            snapshot=json.loads(row["snapshot_json"]) if row["snapshot_json"] else None,
             created_at=row["created_at"],
         )

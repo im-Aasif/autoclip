@@ -152,6 +152,9 @@ class ExportOut(BaseModel):
     created_at: str
     download_url: str
     subtitle_download_url: str | None = None
+    title: str | None = None
+    clip_revision: int | None = None
+    has_snapshot: bool = False
 
     @classmethod
     def of(cls, export: models.Export) -> ExportOut:
@@ -162,6 +165,9 @@ class ExportOut(BaseModel):
             style=export.style,
             size_bytes=export.size_bytes,
             created_at=export.created_at,
+            title=export.snapshot["clip"]["title"] if export.snapshot else None,
+            clip_revision=export.snapshot["clip"]["revision"] if export.snapshot else None,
+            has_snapshot=export.snapshot is not None,
             download_url=f"/api/exports/{export.id}/download",
             subtitle_download_url=(
                 f"/api/exports/{export.id}/subtitles" if subtitle_path(export) else None
@@ -184,6 +190,7 @@ class ClipOut(BaseModel):
     reason: str
     status: str
     user_trimmed: bool
+    revision: int = 0
     visual_review_required: bool = False
     visual_review_status: Literal["pending", "reviewed", "issue_found"] = "pending"
     caption_style: str = "bold_pop"
@@ -214,6 +221,7 @@ class ClipOut(BaseModel):
             reason=clip.reason,
             status=clip.status,
             user_trimmed=clip.user_trimmed,
+            revision=clip.revision,
             visual_review_required=clip.visual_review_required,
             visual_review_status=clip.visual_review_status,
             caption_style=edit.caption_style if edit else "bold_pop",
@@ -254,6 +262,29 @@ class ExportRequestIn(BaseModel):
     ratio: Literal["9:16", "1:1", "16:9"] = "9:16"
     style: str = "bold_pop"
     write_srt: bool | None = None
+
+
+class ExportTaskIn(ExportRequestIn):
+    request_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ExportTaskOut(BaseModel):
+    id: str
+    job_id: str
+    clip_id: str
+    title: str
+    clip_revision: int
+    ratio: str
+    style: str
+    status: Literal["queued", "running", "done", "failed", "cancelled"]
+    progress: float
+    stage: str
+    error: str | None
+    cancel_requested: bool
+    attempts: int
+    created_at: str
+    updated_at: str
+    record: ExportOut | None = None
 
 
 class CaptionStyleOut(BaseModel):

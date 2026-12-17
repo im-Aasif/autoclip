@@ -120,7 +120,7 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
         </button>
         <button class="ml-auto" aria-label="Close inspector" @click="details = false">×</button>
       </div>
-      <Exports ref="exportsPanel" v-model:operation="operation" :clips="clips" :locked="locked" @update="update" />
+      <Exports ref="exportsPanel" v-model:operation="operation" :job-id="jobId" :clips="clips" :locked="locked" @update="update" />
       <div v-show="section === 'Details'" class="summary">
         <div v-if="clip.score != null" class="badge done">Score {{ clip.score }}/100</div>
         <h2>{{ clip.title }}</h2>
@@ -182,7 +182,7 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
       <strong class="truncate mr-auto">{{ job?.source?.title || clip.title }}</strong>
       <button :disabled="locked" @click="patch(clip, { status: clip.status === 'discarded' ? 'candidate' : 'discarded' })">{{ clip.status === 'discarded' ? 'Restore' : 'Reject' }}<kbd v-if="clip.status !== 'discarded'" aria-hidden="true">R</kbd></button>
       <button :disabled="locked" :aria-pressed="clip.status === 'kept'" @click="patch(clip, { status: 'kept' })">Keep<kbd aria-hidden="true">K</kbd></button>
-      <button class="primary" :disabled="locked" @click="render(false)">{{ operation === 'export' ? 'Rendering…' : 'Export this clip' }}</button>
+      <button class="primary" :disabled="locked" @click="render(false)">{{ operation === 'enqueue' ? 'Queuing…' : 'Export this clip' }}</button>
     </footer>
     <dialog ref="dialog" aria-label="Unsaved changes" @cancel.prevent="finish('cancel')">
       <p>Save changes before leaving this clip?</p>

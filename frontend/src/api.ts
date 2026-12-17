@@ -71,6 +71,28 @@ export interface ExportRecord {
   created_at: string
   download_url: string
   subtitle_download_url?: string | null
+  title?: string | null
+  clip_revision?: number | null
+  has_snapshot?: boolean
+}
+
+export interface ExportTask {
+  id: string
+  job_id: string
+  clip_id: string
+  title: string
+  clip_revision: number
+  ratio: string
+  style: string
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+  progress: number
+  stage: string
+  error: string | null
+  cancel_requested: boolean
+  attempts: number
+  created_at: string
+  updated_at: string
+  record: ExportRecord | null
 }
 
 export interface AlternateCut {
@@ -113,6 +135,7 @@ export interface Clip {
   reason: string
   status: ClipStatus
   user_trimmed: boolean
+  revision?: number
   visual_review_required: boolean
   visual_review_status: 'pending' | 'reviewed' | 'issue_found'
   caption_style: string
@@ -331,7 +354,13 @@ export const api = {
   getAlternatives: (id: string) => request<{ selection_revision: string | null; cuts: AlternateCut[] }>(`/api/clips/${id}/alternatives`),
   previewAlternative: (id: string, payload: AlternateRequest) => request<AlternatePreview>(`/api/clips/${id}/alternatives/preview`, { method: 'POST', body: JSON.stringify(payload) }),
   applyAlternative: (id: string, payload: AlternateRequest) => request<Clip>(`/api/clips/${id}/alternatives/apply`, { method: 'POST', body: JSON.stringify(payload) }),
-  suggestPost: (clipId: string) => request<{ text: string }>(`/api/clips/${clipId}/post-suggestion`, { method: 'POST' }),
+  suggestPost: (exportId: string) => request<{ text: string }>(`/api/exports/${exportId}/post-suggestion`, { method: 'POST' }),
+  listExportTasks: (jobId: string) => request<ExportTask[]>(`/api/jobs/${jobId}/export-tasks`),
+  enqueueExport: (id: string, ratio: string, style: string, requestId: string) => request<ExportTask>(`/api/clips/${id}/export-tasks`, {
+    method: 'POST', body: JSON.stringify({ ratio, style, request_id: requestId }),
+  }),
+  cancelExport: (id: string) => request<ExportTask>(`/api/export-tasks/${id}/cancel`, { method: 'POST' }),
+  retryExport: (id: string) => request<ExportTask>(`/api/export-tasks/${id}/retry`, { method: 'POST' }),
 
   getCropPath: (clipId: string) => request<CropPath>(`/api/clips/${clipId}/crop-path`),
   getClipWords: (clipId: string) => request<Word[]>(`/api/clips/${clipId}/words`),

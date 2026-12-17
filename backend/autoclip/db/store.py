@@ -434,7 +434,7 @@ def update_clip(
     assignments = ", ".join(f"{name} = ?" for name in fields)
     with connection() as conn:
         conn.execute(
-            f"UPDATE clips SET {assignments} WHERE id = ?",
+            f"UPDATE clips SET {assignments}, revision = revision + 1 WHERE id = ?",
             (*fields.values(), clip_id),
         )
         if not isinstance(edited_words, _Unset):
@@ -472,6 +472,7 @@ def upsert_clip_edit(edit: ClipEdit) -> ClipEdit:
                 json.dumps(edit.layout) if edit.layout is not None else None,
             ),
         )
+        conn.execute("UPDATE clips SET revision = revision + 1 WHERE id = ?", (edit.clip_id,))
     return edit
 
 
@@ -490,8 +491,9 @@ def create_export(export: Export) -> Export:
     with connection() as conn:
         conn.execute(
             """
-            INSERT INTO exports (id, clip_id, path, ratio, style, size_bytes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO exports (id, clip_id, path, ratio, style, size_bytes,
+                                 created_at, snapshot_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 export.id,
@@ -501,6 +503,7 @@ def create_export(export: Export) -> Export:
                 export.style,
                 export.size_bytes,
                 export.created_at,
+                json.dumps(export.snapshot) if export.snapshot is not None else None,
             ),
         )
     return export

@@ -44,14 +44,20 @@ try {
   async function compare(bottom, top = 'red', alternate = false) {
     const expected = { top, bottom }
     await expect.poll(() => sample(canvas)).toMatchObject(expected)
+    const previewButtons = page.getByRole('region', { name: 'Batch export results' }).getByRole('button', { name: 'Preview', exact: true })
+    const completedBefore = await previewButtons.count()
+    const enqueued = page.waitForResponse(r => r.url().endsWith('/export-tasks') && r.request().method() === 'POST')
     await page.getByText('Export this clip').click()
-    await expect(page.getByText('Preview', { exact: true })).toBeVisible({ timeout: 45000 })
-    const srt = await page.getByRole('link', { name: 'Subtitles', exact: true }).getAttribute('href')
+    expect((await enqueued).status()).toBe(202)
+    if (!completedBefore) await page.reload() // server-owned work survives losing the Review instance
+    await expect.poll(() => previewButtons.count(), { timeout: 45000 }).toBeGreaterThan(completedBefore)
+    const previewButton = previewButtons.last()
+    const srt = await page.getByRole('link', { name: 'Subtitles', exact: true }).last().getAttribute('href')
     const subtitles = await page.request.get(new URL(srt, page.url()).href)
     expect(await subtitles.text()).toMatch(
       alternate ? /00:00:01,000.*00:00:01,900/ : /00:00:00,500.*00:00:01,400/,
     )
-    await page.getByText('Preview', { exact: true }).click()
+    await previewButton.click()
     const rendered = page.locator('dialog video')
     await expect.poll(() => rendered.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2)
     const before = await sample(rendered, .1)

@@ -71,6 +71,12 @@ For new selections with distinct overlapping alternatives, **Details → Compare
 
 The timed transcript provides the words and timing for captions. AutoClip supports four presets: bold pop, karaoke fill, clean lower and boxed. You can edit captions and choose a style in review. FFmpeg burns captions into the exported video using libass and bundled fonts. The preview helps with editing, but the rendered file is the final result to check.
 
+### Durable export queue
+
+Review exports are saved as persistent render requests before rendering begins. Once enqueue is acknowledged, you can navigate away or close the tab; the local server continues processing. Reopen Review to see the queue's progress, cancel work or retry failures. Retry uses the **saved snapshot**, so export again to include newer edits. The server must remain running to process work; after a restart it resumes interrupted requests, while explicit cancellations stay cancelled.
+
+Each request freezes the clip revision, transcript/caption edits, trim, style, ratio, layout, source identity, campaign and render settings. Editing during a render does not change that request. A completed older revision appears in history but cannot mark a newer edit exported. Publishing suggestions use the selected export's saved transcript, not the current clip; older exports without snapshots still download but cannot generate suggestions. Workers share the same resource gate as processing jobs to avoid competing for the GPU. This is a single-local-server design, not a multi-process queue.
+
 ## Where your data lives
 
 By default, AutoClip stores its data in `.autoclip` inside your user home directory. On Windows this is typically `C:\Users\YourName\.autoclip`; on macOS and Linux it is typically `~/.autoclip`. The `AUTOCLIP_HOME` environment variable can change the location. Older installations may continue using a pre-rename `.clipforge` directory if no new directory exists.
@@ -106,7 +112,7 @@ A **frontend** is the part shown in your browser; the **backend** handles data a
 
 ## Technical notes for contributors
 
-The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports` and `campaigns`. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
+The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports`, `export_tasks` and `campaigns`. Export tasks and exports store immutable render snapshots; clips have edit revisions for stale-completion checks. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
 
 Highlight suggestions refer to **word indices** rather than asking the model to calculate timestamps. The app looks up the measured timing and validates the returned indices. This reduces timing errors but does not make model output infallible. Campaign selection text is treated as untrusted input and is subject to independent validation and a length limit; these safeguards cannot guarantee resistance to every misleading prompt.
 

@@ -642,7 +642,6 @@ class PipelineRunner:
         stage = Stage.EXPORT
         self._check_cancelled()
 
-        source_path = Path(self.source.path)
         destination_dir = paths.exports_dir() / self.job.id
         destination_dir.mkdir(parents=True, exist_ok=True)
 
@@ -667,20 +666,15 @@ class PipelineRunner:
                 / export.output_filename(clip.title or f"clip-{clip.rank}", ratio)
             )
 
-            request = export.ExportRequest(
-                source=source_path,
+            request = export.make_request(
+                clip=clip,
+                source=self.source,
                 destination=destination,
-                start_s=clip.start_s,
-                end_s=clip.end_s,
                 crop_path=crop_path,
                 words=words,
                 style=style,
                 ratio=ratio,
-                words_are_edited=bool(edit is not None and edit.edited_words is not None),
-                has_video=self.source.has_video,
-                layout=(
-                    export.SplitLayout.model_validate(edit.layout) if edit and edit.layout else None
-                ),
+                edit=edit,
             )
             fingerprint = export.request_fingerprint(request, self.settings.export)
             reusable = next(
@@ -707,6 +701,20 @@ class PipelineRunner:
                 cancelled=self._is_cancelled,
             )
 
+            from .render_snapshot import capture
+
+            snapshot = capture(
+                clip=clip,
+                source=self.source,
+                edit=edit,
+                transcript=transcript,
+                campaign=self.job.campaign,
+                settings=self.settings.export,
+                ratio=ratio,
+                style=style.key,
+                centre_only=self.settings.export.centre_crop,
+            )
+            snapshot["crop_path"] = crop_path.to_dict()
             store.create_export(
                 Export(
                     id=export_id,
@@ -715,6 +723,7 @@ class PipelineRunner:
                     ratio=ratio,
                     style=style.key,
                     size_bytes=destination.stat().st_size,
+                    snapshot=snapshot,
                 )
             )
             store.update_clip(clip.id, status="exported")
