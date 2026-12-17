@@ -89,8 +89,8 @@ A **frontend** is the part shown in your browser; the **backend** handles data a
 
 | Location | What it does |
 | --- | --- |
-| [frontend/src/pages/](../frontend/src/pages/) | Screens for creating jobs, campaigns, progress, review and settings. |
-| [frontend/src/components/](../frontend/src/components/) | Reusable controls, including caption editing, playback, trimming and split-layout editing. |
+| [frontend/src/](../frontend/src/) | Vue screens for creating jobs, campaigns, progress, review and settings. |
+| [frontend/src/review/](../frontend/src/review/) | Review controls, including caption editing, playback, trimming and split-layout editing. |
 | [backend/autoclip/app.py](../backend/autoclip/app.py) | Starts the local web application and serves the built interface. |
 | [backend/autoclip/api/](../backend/autoclip/api/) | Handles requests between the browser and backend. |
 | [backend/autoclip/cli.py](../backend/autoclip/cli.py) | Commands such as `serve`, `doctor` and `clip`. |

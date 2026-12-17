@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { api, type Clip, type Job, type CaptionStyle, type Word, type SplitLayout } from '../../../frontend/src/api'
+import { api, type Clip, type Job, type CaptionStyle, type Word, type SplitLayout } from '../api'
 
 export function useReview(jobId: string) {
   const job = shallowRef<Job>()

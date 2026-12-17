@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref } from 'vue'
-import { api, formatBytes, type Clip, type ExportRecord } from '../../../frontend/src/api'
+import { api, formatBytes, type Clip, type ExportRecord } from '../api'
 
 const props = defineProps<{ clips: Clip[]; locked: boolean }>()
 const operation = defineModel<string>('operation', { required: true })

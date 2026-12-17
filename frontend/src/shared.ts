@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-export { api, type Clip, type Campaign, type JobSettingsOverrides } from '../../frontend/src/api'
+export { api, type Clip, type Campaign, type JobSettingsOverrides } from './api'
 
 // Each keyed page owns one request at a time.
 export function useList<T>(fetchItems: () => Promise<T[]>) {

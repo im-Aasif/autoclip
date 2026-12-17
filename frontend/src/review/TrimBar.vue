@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { formatTimecode, type Clip, type Word } from '../../../frontend/src/api'
+import { formatTimecode, type Clip, type Word } from '../api'
 
 const props = defineProps<{ clip: Clip; duration?: number; words: Word[]; disabled: boolean; time: number }>()
 const emit = defineEmits<{ commit: [bounds: { start_s: number; end_s: number }]; seek: [time: number] }>()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Clip, SplitLayout } from '../../../frontend/src/api'
+import type { Clip, SplitLayout } from '../api'
 
 const props = defineProps<{ clip: Clip; src: string; busy: boolean }>()
 const draft = defineModel<SplitLayout>()

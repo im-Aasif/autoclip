@@ -94,7 +94,6 @@ def main() -> None:
         os.environ.update(AUTOCLIP_HOME=home, AUTOCLIP_NO_WORKER="1")
         config.get_secret = lambda *_args, **_kwargs: None
         seed(Path(home))
-        app._STATIC_CANDIDATES = (HERE.parent / "dist",)
         sock.bind(("127.0.0.1", 0))
         server = uvicorn.Server(uvicorn.Config(app.create_app(), log_level="warning"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)

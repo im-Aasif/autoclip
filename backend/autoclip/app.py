@@ -1,6 +1,6 @@
 """FastAPI application — REST API plus the built frontend, on one port.
 
-Serving the compiled React bundle from the same origin as the API is what keeps
+Serving the compiled Vue bundle from the same origin as the API is what keeps
 AutoClip a single process with no CORS configuration, no second port, and no
 Node.js at runtime.
 """

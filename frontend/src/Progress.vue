@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { formatDuration } from '../../frontend/src/api'
+import { formatDuration } from './api'
 import { useJobStream } from './useJobStream'
 
 const props = defineProps<{ jobId: string }>()

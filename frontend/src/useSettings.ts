@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { api, type Settings, type SettingsPatch, type ProviderStatus, type SystemStatus } from '../../frontend/src/api'
+import { api, type Settings, type SettingsPatch, type ProviderStatus, type SystemStatus } from './api'
 
 // A new route must not read defaults from before an outstanding write.
 let tail = Promise.resolve()

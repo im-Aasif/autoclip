@@ -1,4 +1,4 @@
-import type { Word } from '../../../frontend/src/api'
+import type { Word } from '../api'
 
 interface AudioCheck {
   ok: boolean

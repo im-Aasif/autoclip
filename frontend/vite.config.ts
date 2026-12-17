@@ -1,22 +1,12 @@
-import tailwindcss from '@tailwindcss/vite'
-import react from '@vitejs/plugin-react'
+import tailwind from '@tailwindcss/vite'
+import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  build: {
-    // Built into the Python package so `pip install autoclip` ships the UI —
-    // the wheel only includes backend/autoclip, and FastAPI serves it from there.
-    outDir: '../backend/autoclip/static',
-    emptyOutDir: true,
-  },
+  plugins: [vue(), tailwind()],
+  build: { outDir: '../backend/autoclip/static', emptyOutDir: true },
   server: {
-    port: 5173,
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
-      },
-    },
+    port: 5174, strictPort: true,
+    proxy: { '/api': 'http://127.0.0.1:8000' },
   },
 })

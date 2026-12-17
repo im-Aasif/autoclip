@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { api, formatTimecode, type Clip, type CaptionStyle, type Word, type CropPath, type SplitLayout } from '../../../frontend/src/api'
+import { api, formatTimecode, type Clip, type CaptionStyle, type Word, type CropPath, type SplitLayout } from '../api'
 import { groupWords, interpolate, measureOutputLevel } from './media'
 
 const props = defineProps<{ clip: Clip; src: string; words: Word[]; dirty: boolean; styleInfo?: CaptionStyle; layout?: SplitLayout }>()
