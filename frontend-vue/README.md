@@ -1,6 +1,6 @@
 # Vue workspace • migration preview
 
-`npm ci && npm run dev` on 5174. Run React on 5173 for Campaigns and full Review, API on 8000. Vue handles Settings (`/settings`), import (`/`), Projects (`/projects`), progress (`/jobs/:jobId`) and source preview (`/jobs/:jobId/clips`). `npm run build` writes only local dist. Both clients use frontend/src/api.ts.
+`npm ci && npm run dev` on 5174. Run React on 5173 for full Review, API on 8000. Vue handles Campaigns (`/campaigns`, when enabled), Settings (`/settings`), import (`/`), Projects (`/projects`), progress (`/jobs/:jobId`) and source preview (`/jobs/:jobId/clips`). `npm run build` writes only local dist. Both clients use frontend/src/api.ts.
 
 ## Desktop wireframes (px)
 

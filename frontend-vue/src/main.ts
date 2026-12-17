@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import NewProject from './NewProject.vue'
 import Settings from './Settings.vue'
+import Campaigns from './Campaigns.vue'
 import Projects from './Projects.vue'
 import Progress from './Progress.vue'
 import Review from './Review.vue'
@@ -14,6 +15,7 @@ const router = createRouter({
   routes: [
     { path: '/', component: NewProject },
     { path: '/settings', component: Settings },
+    { path: '/campaigns', component: Campaigns },
     { path: '/projects', component: Projects },
     { path: '/jobs/:jobId', component: Progress, props: true },
     { path: '/jobs/:jobId/clips', component: Review, props: true },

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { reference } from './shared'
 import { useSettings } from './useSettings'
 import SettingField from './SettingField.vue'
 
@@ -92,7 +91,7 @@ function saveKey(key: string, form: HTMLFormElement) {
         </div>
         <label><input type="checkbox" :checked="settings.campaign_features_enabled"
                       @change="patch({ campaign_features_enabled: ($event.target as HTMLInputElement).checked })"> Enable campaign-aware highlight selection</label>
-        <a v-if="settings.campaign_features_enabled" :href="reference('/campaigns')">Manage campaigns ↗</a>
+        <RouterLink v-if="settings.campaign_features_enabled" to="/campaigns">Manage campaigns</RouterLink>
       </section>
       <section>
         <h2>Import</h2>

@@ -2,7 +2,7 @@
 import { computed, onUnmounted, reactive, ref } from 'vue'
 import { readSettings } from './useSettings'
 import { useRouter } from 'vue-router'
-import { api, reference, useList, type JobSettingsOverrides } from './shared'
+import { api, useList, type JobSettingsOverrides } from './shared'
 
 const router = useRouter()
 const providers = useList(api.providerStatus)
@@ -78,7 +78,7 @@ async function start() {
               <option v-for="c in campaigns.items.value" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select>
           </label>
-          <a :href="reference('/campaigns')">Manage campaigns ↗</a>
+          <RouterLink to="/campaigns">Manage campaigns</RouterLink>
           <div v-if="selected" class="panel p-4">
             <p>{{ selected.objective }}</p>
             <p>Verify the channel, freshness and footage before use.</p>

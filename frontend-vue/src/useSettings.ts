@@ -8,7 +8,12 @@ function ordered<T>(run: () => Promise<T>) {
   tail = result.then(() => {}, () => {})
   return result
 }
-export const readSettings = () => ordered(api.getSettings)
+export const campaignEnabled = ref(false)
+function updateFlag(settings: Settings) {
+  campaignEnabled.value = !!settings.campaign_features_enabled
+  return settings
+}
+export const readSettings = () => ordered(api.getSettings).then(updateFlag)
 
 function merge(base: Settings, patch: SettingsPatch): Settings {
   const providers = { ...base.providers }
@@ -65,7 +70,7 @@ export function useSettings() {
     error.value = ''
     status.value = 'Saving…'
     try {
-      confirmed.value = await ordered(() => api.putSettings(update))
+      confirmed.value = await ordered(() => api.putSettings(update)).then(updateFlag)
       if (update.providers) void refreshProviders()
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Could not save settings.'
