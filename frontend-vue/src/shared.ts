@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-export { api, type Clip } from '../../frontend/src/api'
+export { api, type Clip, type Campaign, type JobSettingsOverrides } from '../../frontend/src/api'
 
 export function reference(path: string) {
   const url = new URL(location.href)

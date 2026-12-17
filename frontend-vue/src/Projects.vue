@@ -8,9 +8,9 @@ const { items, busy, error, load } = useList(() => api.listJobs())
     <div class="flex items-center gap-3 my-8 flex-wrap">
       <h1 class="mr-auto">Projects</h1>
       <button :disabled="busy" @click="load">Refresh</button>
-      <a class="primary" :href="reference('/')">New project ↗</a>
+      <RouterLink class="primary" to="/">New project</RouterLink>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error" role="alert">{{ error }} Check that AutoClip is running on port 8000, then refresh.</p>
     <p v-if="busy" role="status">Loading projects…</p>
     <p v-else-if="!items.length && !error">No projects yet. Start by importing a recording.</p>
     <section v-if="items.length" aria-label="Recent projects">
