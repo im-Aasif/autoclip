@@ -4,7 +4,9 @@ for (const enabled of [false, true]) {
   test(enabled ? 'campaign URL import with overrides' : 'file import without campaign requests', async ({ page }) => {
     const jobs: unknown[] = []
     const paths: string[] = []
-    await page.route('http://127.0.0.1:5173/jobs/new', route => route.fulfill({ body: 'Progress' }))
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'EventSource', { value: class extends EventTarget { close() {} } })
+    })
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname
       paths.push(path)
@@ -14,6 +16,7 @@ for (const enabled of [false, true]) {
         { id: 'a', name: 'Active', source_urls: [], status: 'active' },
         { id: 'b', name: 'Archived', status: 'archived' },
       ] })
+      if (path === '/api/jobs/new') return route.fulfill({ json: { id: 'new', status: 'queued', progress: 0, stage_timings: {}, warnings: [] } })
       if (path === '/api/jobs') jobs.push(route.request().postDataJSON())
       return route.fulfill({ json: { id: path === '/api/jobs' ? 'new' : 'source' } })
     })
@@ -33,7 +36,8 @@ for (const enabled of [false, true]) {
       await page.locator('input[type=file]').setInputFiles({ name: 'sample.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mock') })
     }
     await page.getByRole('button', { name: 'Find highlights' }).click()
-    await expect(page).toHaveURL('http://127.0.0.1:5173/jobs/new')
+    await expect(page).toHaveURL('/jobs/new')
+    await expect(page.getByText('queued', { exact: true })).toBeVisible()
     expect(paths.includes('/api/campaigns')).toBe(enabled)
     expect(paths.filter(path => path.startsWith('/api/sources/'))).toEqual([enabled ? '/api/sources/youtube' : '/api/sources/upload'])
     expect(jobs).toEqual([{ source_id: 'source', settings: enabled ? { profile: 'podcast', min_duration_s: 20 } : {}, campaign_id: enabled ? 'a' : null }])

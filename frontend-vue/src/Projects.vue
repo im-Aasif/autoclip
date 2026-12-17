@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { api, reference, useList } from './shared'
+import { api, useList } from './shared'
 const { items, busy, error, load } = useList(() => api.listJobs())
 </script>
 
@@ -20,7 +20,7 @@ const { items, busy, error, load } = useList(() => api.listJobs())
         <div class="capitalize">{{ job.status }}</div>
         <time class="muted">{{ new Date(job.created_at).toLocaleString() }}</time>
         <RouterLink v-if="job.status === 'done'" :to="'/jobs/' + job.id + '/clips'"><span>Review →</span></RouterLink>
-        <a v-else :href="reference('/jobs/' + job.id)">Progress ↗</a>
+        <RouterLink v-else :to="'/jobs/' + job.id">Progress →</RouterLink>
       </div>
     </section>
   </main>

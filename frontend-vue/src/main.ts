@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import NewProject from './NewProject.vue'
 import Projects from './Projects.vue'
+import Progress from './Progress.vue'
 import Review from './Review.vue'
 import { reference } from './shared'
 import './style.css'
@@ -12,6 +13,7 @@ const router = createRouter({
   routes: [
     { path: '/', component: NewProject },
     { path: '/projects', component: Projects },
+    { path: '/jobs/:jobId', component: Progress, props: true },
     { path: '/jobs/:jobId/clips', component: Review, props: true },
     { path: '/:pathMatch(.*)*', beforeEnter(to) {
       location.replace(reference(to.fullPath))

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, reference, useList, type JobSettingsOverrides } from './shared'
 
+const router = useRouter()
 const providers = useList(api.providerStatus)
 const enabled = ref(false)
 const campaigns = useList(async () => {
@@ -39,7 +41,7 @@ async function start() {
   try {
     const source = file.value ? await api.uploadSource(file.value) : await api.ingestYouTube(url.value.trim())
     const job = await api.createJob(source.id, settings, campaign)
-    if (mounted) location.assign(reference('/jobs/' + job.id))
+    if (mounted) await router.push('/jobs/' + job.id)
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Import failed. Try again.'
     busy.value = false
