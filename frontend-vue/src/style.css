@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --canvas: #101216;
+  --panel: #191d23;
+  --line: #323943;
+  --accent: #87e5c4;
+  --muted: #abb6c5;
+  background: var(--canvas);
+  color: #eef2f8;
+  font: 14px/1.5 system-ui, sans-serif;
+  --spacing: 4px;
+}
+* { border-color: var(--line); }
+h1 { font-size: 22px; font-weight: 650; }
+small, .muted { color: var(--muted); font-size: 13px; }
+span, a:hover { color: var(--accent); }
+button, .primary { cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; }
+button:hover { background: var(--line); }
+.primary, .primary:hover { color: var(--canvas); background: var(--accent); font-weight: 650; white-space: nowrap; }
+.primary:hover { filter: brightness(1.1); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.panel { background: var(--panel); overflow-wrap: anywhere; }
+.row { display: grid; grid-template-columns: minmax(0,1fr) 144px 184px 104px; padding: 16px; border-bottom: 1px solid var(--line); }
+.workspace {
+  --rail: 248px;
+  --inspector: 320px;
+  position: relative;
+  display: grid;
+  height: calc(100dvh - 56px);
+  grid-template: minmax(0,1fr) 64px / var(--rail) minmax(0,1fr) auto;
+}
+.cut { display: block; width: 100%; text-align: left; margin-top: 8px; border-color: transparent; }
+.cut small { display: block; margin-bottom: 4px; }
+.cut[aria-pressed=true] { border-color: var(--accent); background: #203531; }
+.stage { display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 16px; padding: 20px; }
+video { width: 100%; height: 100%; min-height: 0; background: black; }
+aside { width: var(--inspector); }
+footer { grid-column: 1 / -1; }
+@media (min-width: 1400px) {
+  .workspace { --rail: 288px; --inspector: 352px; }
+}
+@media (max-width: 1199px) {
+  aside { position: absolute; inset: 0 0 64px auto; box-shadow: -12px 0 32px #0006; }
+}
+@media (max-width: 899px) {
+  .workspace { grid-template: 26% minmax(0,1fr) 64px / minmax(0,1fr); }
+  aside { max-width: 100%; }
+  .row { grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+  .row time { display: none; }
+}

@@ -1,0 +1,20 @@
+import { createApp } from 'vue'
+import { createRouter, createWebHistory } from 'vue-router'
+import App from './App.vue'
+import Projects from './Projects.vue'
+import Review from './Review.vue'
+import { reference } from './shared'
+import './style.css'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/projects', alias: '/', component: Projects },
+    { path: '/jobs/:jobId/clips', component: Review, props: true },
+    { path: '/:pathMatch(.*)*', beforeEnter(to) {
+      location.replace(reference(to.fullPath))
+      return false
+    }, component: Projects },
+  ],
+})
+createApp(App).use(router).mount('#app')
