@@ -6,6 +6,7 @@ import Player from './review/Player.vue'
 import TrimBar from './review/TrimBar.vue'
 import LayoutEditor from './review/LayoutEditor.vue'
 import Exports from './review/Exports.vue'
+import AlternateCuts from './review/AlternateCuts.vue'
 
 const props = defineProps<{ jobId: string }>()
 const { job, clips, clip, styles, loading, load, operation, error, busy, locked, dirty, layout,
@@ -125,6 +126,8 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
         <h2>{{ clip.title }}</h2>
         <section v-if="clip.hook"><h3>Opening</h3><p class="quote">{{ clip.hook }}</p></section>
         <section v-if="!quick"><h3>Why this clip</h3><p>{{ clip.reason }}</p></section>
+        <AlternateCuts :key="clip.id" v-model:operation="operation" :clip="clip" :words="words" :styles="styles" :src="media" :locked="locked || transcript !== 'ready'"
+                       @open="player?.pause()" @update="update" />
         <section v-if="job?.warnings?.length || job?.campaign || clip.visual_review_required">
           <h3>Review checks</h3>
           <p v-for="warning in job?.warnings" :key="warning">{{ warning }}</p>

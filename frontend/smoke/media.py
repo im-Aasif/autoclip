@@ -65,7 +65,15 @@ def seed(root: Path) -> None:
             fps=24,
         )
     )
-    job = store.create_job(Job(id="sample", source_id=source.id, status="done", progress=1))
+    job = store.create_job(
+        Job(
+            id="sample",
+            source_id=source.id,
+            status="done",
+            progress=1,
+            settings={"export": {"centre_crop": True}},
+        )
+    )
     clip = Clip(
         id="moment",
         job_id=job.id,
@@ -77,7 +85,13 @@ def seed(root: Path) -> None:
         title="Sample clip",
         score=90,
     )
-    store.replace_clips(job.id, [clip])
+    store.replace_clips(
+        job.id,
+        [clip],
+        alternative_cuts={
+            clip.id: [{"start_s": 0.5, "end_s": 3.5, "start_word": 0, "end_word": 0}]
+        },
+    )
     workspace = JobWorkspace(job.id)
     Transcript(words=[Word("Sample", 1.5, 2.4)]).save(workspace.transcript)
     # Deliberately off-centre: the default centre crop would show blue.

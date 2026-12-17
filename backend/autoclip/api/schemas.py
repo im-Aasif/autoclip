@@ -223,6 +223,13 @@ class ClipOut(BaseModel):
         )
 
 
+class AlternateCutIn(BaseModel):
+    selection_revision: str
+    cut_id: str
+    expected_start_s: float = Field(ge=0, allow_inf_nan=False)
+    expected_end_s: float = Field(gt=0, allow_inf_nan=False)
+
+
 class ClipPatchIn(BaseModel):
     start_s: float | None = Field(default=None, ge=0)
     end_s: float | None = Field(default=None, gt=0)

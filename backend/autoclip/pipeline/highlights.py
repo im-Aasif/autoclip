@@ -668,6 +668,7 @@ def build_clips(
                 reason=reason,
             )
         )
+        decision["clip_id"] = clips[-1].id
         clip_decisions[clips[-1].id] = decision
 
     # Refinement can move edges enough that two survivors now overlap.

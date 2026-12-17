@@ -73,6 +73,26 @@ export interface ExportRecord {
   subtitle_download_url?: string | null
 }
 
+export interface AlternateCut {
+  id: string
+  start_s: number
+  end_s: number
+  start_word: number
+  end_word: number
+}
+export interface AlternateRequest {
+  selection_revision: string
+  cut_id: string
+  expected_start_s: number
+  expected_end_s: number
+}
+export interface AlternatePreview {
+  clip: Clip
+  words: Word[]
+  crop_path: CropPath
+  groups: Word[][]
+}
+
 export type ClipStatus = 'candidate' | 'kept' | 'discarded' | 'exported'
 
 export interface LayoutRegion { x: number; y: number; width: number; height: number }
@@ -308,6 +328,9 @@ export const api = {
 
   listClips: (jobId: string) => request<Clip[]>(`/api/jobs/${jobId}/clips`),
   getClip: (clipId: string) => request<Clip>(`/api/clips/${clipId}`),
+  getAlternatives: (id: string) => request<{ selection_revision: string | null; cuts: AlternateCut[] }>(`/api/clips/${id}/alternatives`),
+  previewAlternative: (id: string, payload: AlternateRequest) => request<AlternatePreview>(`/api/clips/${id}/alternatives/preview`, { method: 'POST', body: JSON.stringify(payload) }),
+  applyAlternative: (id: string, payload: AlternateRequest) => request<Clip>(`/api/clips/${id}/alternatives/apply`, { method: 'POST', body: JSON.stringify(payload) }),
   suggestPost: (clipId: string) => request<{ text: string }>(`/api/clips/${clipId}/post-suggestion`, { method: 'POST' }),
 
   getCropPath: (clipId: string) => request<CropPath>(`/api/clips/${clipId}/crop-path`),

@@ -7,8 +7,8 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   page.on('response', r => { if (!r.ok() && r.status() >= 400) console.warn(r.status(), r.url()) })
   await page.goto(process.argv[2] + '/jobs/sample/clips')
-  const player = page.locator('.player video')
-  const canvas = page.locator('.player canvas')
+  const player = page.locator('.stage .player video')
+  const canvas = page.locator('.stage .player canvas')
   await page.getByRole('button', { name: 'Captions', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Sample', exact: true })).toBeVisible()
   await expect.poll(() => player.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2)
@@ -41,28 +41,45 @@ try {
       return { top: color(64), bottom: color(224), bright }
     }, seconds)
   }
-  async function compare(bottom) {
-    const expected = { top: 'red', bottom }
+  async function compare(bottom, top = 'red', alternate = false) {
+    const expected = { top, bottom }
     await expect.poll(() => sample(canvas)).toMatchObject(expected)
     await page.getByText('Export this clip').click()
     await expect(page.getByText('Preview', { exact: true })).toBeVisible({ timeout: 45000 })
     const srt = await page.getByRole('link', { name: 'Subtitles', exact: true }).getAttribute('href')
     const subtitles = await page.request.get(new URL(srt, page.url()).href)
-    expect(await subtitles.text()).toMatch(/00:00:00,500.*00:00:01,400/)
+    expect(await subtitles.text()).toMatch(
+      alternate ? /00:00:01,000.*00:00:01,900/ : /00:00:00,500.*00:00:01,400/,
+    )
     await page.getByText('Preview', { exact: true }).click()
     const rendered = page.locator('dialog video')
     await expect.poll(() => rendered.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2)
     const before = await sample(rendered, .1)
-    const during = await sample(rendered, .9)
+    const during = await sample(rendered, alternate ? 1.4 : .9)
     expect(before).toMatchObject(expected)
     expect(during.bright).toBeGreaterThan(before.bright)
     await page.getByRole('dialog').getByText('Close').click()
     console.log('Verified preview and export:', expected)
   }
   await compare('red')
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await page.getByRole('button', { name: 'Compare cuts', exact: true }).click()
+  const comparison = page.getByRole('dialog', { name: 'Compare alternate cuts' })
+  await comparison.getByRole('button', { name: /^Alternate 1:/ }).click()
+  await expect.poll(() => sample(comparison.locator('canvas'))).toMatchObject({ top: 'blue', bottom: 'blue' })
+  await comparison.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect(comparison.locator('.caption')).toContainText(/sample/i)
+  await comparison.getByRole('button', { name: 'Pause', exact: true }).click()
+  // Preview alone must leave the saved clip and previous export unchanged.
+  const before = await (await page.request.get(process.argv[2] + '/api/clips/moment')).json()
+  expect(before.start_s).toBe(1)
+  expect(before.exports).toHaveLength(1)
+  await comparison.getByRole('button', { name: 'Apply alternate cut', exact: true }).click()
+  await expect(comparison).not.toBeVisible()
+  await compare('blue', 'blue', true)
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByText('Save split layout').click()
   await expect(page.getByText('Use standard layout')).toBeVisible()
-  await compare('blue')
+  await compare('blue', 'red', true)
   expect(errors).toEqual([])
 } finally { await browser.close() }

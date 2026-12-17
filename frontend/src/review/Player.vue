@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { api, formatTimecode, type Clip, type CaptionStyle, type Word, type CropPath, type SplitLayout } from '../api'
+import { api, formatTimecode, type Clip, type CaptionStyle, type Word, type CropPath, type SplitLayout, type AlternatePreview } from '../api'
 import { groupWords, interpolate, measureOutputLevel } from './media'
 
-const props = defineProps<{ clip: Clip; src: string; words: Word[]; dirty: boolean; styleInfo?: CaptionStyle; layout?: SplitLayout }>()
+const props = defineProps<{ clip: Clip; src: string; words: Word[]; dirty: boolean; styleInfo?: CaptionStyle; layout?: SplitLayout; preview?: AlternatePreview }>()
 const time = defineModel<number>('time', { required: true })
 const video = ref<HTMLVideoElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -15,7 +15,7 @@ const volume = ref(1)
 const checking = ref(false)
 const notice = ref('')
 const style = computed(() => props.styleInfo?.preview)
-const groups = computed(() => plan.value ?? groupWords(props.words, style.value?.maxWords || 5))
+const groups = computed(() => props.preview?.groups ?? plan.value ?? groupWords(props.words, style.value?.maxWords || 5))
 const active = computed(() => groups.value.find(g => g.length && time.value >= g[0].start && time.value <= g[g.length - 1].end))
 const ratio = computed(() => {
   if (props.layout || props.clip.layout) return 9 / 16
@@ -28,13 +28,13 @@ watch(bounds, async (_, __, cleanup) => {
   let valid = true
   cleanup(() => { valid = false })
   try {
-    const path = await api.getCropPath(props.clip.id)
+    const path = props.preview?.crop_path ?? await api.getCropPath(props.clip.id)
     if (valid && path.segments?.length) crop.value = path
   } catch { /* Audio and unreframed jobs have no path. */ }
 }, { immediate: true })
 watch([bounds, () => props.clip.caption_style, () => props.dirty], async (_, __, cleanup) => {
   plan.value = undefined
-  if (props.dirty) return
+  if (props.dirty || props.preview) return
   let valid = true
   cleanup(() => { valid = false })
   try {
@@ -136,7 +136,7 @@ onMounted(() => {
 onScopeDispose(() => { cancelAnimationFrame(frame); video.value?.pause() })
 watch([() => props.clip.start_s, () => props.clip.end_s], () => seek(props.clip.start_s))
 watch([crop, ratio, () => props.layout, () => props.clip.layout], draw, { flush: 'post' })
-defineExpose({ seek, toggle })
+defineExpose({ seek, toggle, pause: () => video.value?.pause() })
 </script>
 
 <template>

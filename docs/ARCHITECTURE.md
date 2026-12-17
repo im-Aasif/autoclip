@@ -67,6 +67,8 @@ For gameplay with a facecam, the review screen also offers **Facecam + gameplay*
 
 ### Captions, review and export
 
+For new selections with distinct overlapping alternatives, **Details → Compare cuts** previews the original and alternate boundaries without changing the saved clip. Compare playback, duration and transcript before applying. Alternatives are saved with the selection revision in SQLite, not read from diagnostic files; older jobs without that snapshot show no alternatives. Save or discard caption/layout drafts before comparing. Applying uses the same rules as manual trim: overlapping caption corrections and removals, style, layout and historical exports are retained, newly included words come from the transcript, and words outside the new range are removed. Applying resets the visual review check and an exported clip needs a new export. Restoring original boundaries does not restore caption edits removed by a narrower trim.
+
 The timed transcript provides the words and timing for captions. AutoClip supports four presets: bold pop, karaoke fill, clean lower and boxed. You can edit captions and choose a style in review. FFmpeg burns captions into the exported video using libass and bundled fonts. The preview helps with editing, but the rendered file is the final result to check.
 
 ## Where your data lives

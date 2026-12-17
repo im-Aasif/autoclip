@@ -519,6 +519,7 @@ class PipelineRunner:
 
         diagnostics_file = self.workspace.root / "highlights_diagnostics.json"
         selection_warnings = None
+        alternative_cuts = {}
         if diagnostics_file.exists():
             diagnostics = json.loads(diagnostics_file.read_text(encoding="utf-8"))
             failed = sum(item.get("status") == "failed" for item in diagnostics.get("windows", []))
@@ -534,11 +535,19 @@ class PipelineRunner:
                     "Review the source and detection settings."
                 )
             selection_warnings = warnings
+            for window in diagnostics.get("windows", []):
+                for decision in window.get("decisions", []):
+                    if decision.get("alternative_cuts") and decision.get("clip_id"):
+                        alternative_cuts[decision["clip_id"]] = decision["alternative_cuts"]
         if self.job.campaign:
             for clip in clips:
                 clip.visual_review_required = True
         store.replace_clips(
-            self.job.id, clips, highlight_fingerprint=highlight_key, warnings=selection_warnings
+            self.job.id,
+            clips,
+            highlight_fingerprint=highlight_key,
+            warnings=selection_warnings,
+            alternative_cuts=alternative_cuts,
         )
         self._finish_stage(stage)
         return clips

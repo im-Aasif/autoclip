@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -26,6 +26,7 @@ from ..pipeline.transcript import Transcript, Word
 from ..providers import DetectionConfig, ProviderError, build_provider
 from ..providers.base import extract_json_object
 from .schemas import (
+    AlternateCutIn,
     CaptionPatchIn,
     CaptionStyleOut,
     ClipOut,
@@ -123,6 +124,83 @@ async def get_clip(clip_id: str) -> ClipOut:
     return await asyncio.to_thread(_clip_out, clip)
 
 
+@router.get("/clips/{clip_id}/alternatives")
+async def alternate_cuts(clip_id: str) -> dict:
+    clip = await asyncio.to_thread(store.get_clip, clip_id)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    revision, cuts = await asyncio.to_thread(store.get_selection_cuts, clip.job_id, clip_id)
+    return {"selection_revision": revision, "cuts": cuts}
+
+
+async def _alternate(clip_id: str, payload: AlternateCutIn):
+    clip = await asyncio.to_thread(store.get_clip, clip_id)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    await _ensure_editable(clip)
+    revision, cuts = await asyncio.to_thread(store.get_selection_cuts, clip.job_id, clip_id)
+    if revision != payload.selection_revision or (
+        clip.start_s != payload.expected_start_s or clip.end_s != payload.expected_end_s
+    ):
+        raise HTTPException(
+            status_code=409, detail="Selection or trim changed. Reload alternatives."
+        )
+    cut = next((cut for cut in cuts if cut["id"] == payload.cut_id), None)
+    if cut is None:
+        raise HTTPException(status_code=404, detail="Alternate cut not found in this selection.")
+    return clip, cut
+
+
+@router.post("/clips/{clip_id}/alternatives/preview")
+@clip_serialized
+@serialized
+async def preview_alternate(clip_id: str, payload: AlternateCutIn) -> dict:
+    clip, cut = await _alternate(clip_id, payload)
+    transcript = await asyncio.to_thread(_load_transcript, clip.job_id)
+    edit = await asyncio.to_thread(store.get_clip_edit, clip_id)
+    words = _words_for_range(clip, edit, transcript, cut["start_s"], cut["end_s"])
+    metadata = await asyncio.to_thread(_clip_out, clip)
+    metadata = metadata.model_copy(
+        update={
+            **{key: cut[key] for key in ("start_s", "end_s", "start_word", "end_word")},
+            "duration_s": cut["end_s"] - cut["start_s"],
+        }
+    )
+    style = captions_module.get_style(metadata.caption_style)
+    width, height = export_module.ratio_dimensions(metadata.ratio)
+    groups = captions_module.display_groups(
+        [Word(**word) for word in words],
+        style,
+        width=width,
+        height=height,
+        cleanup=not (edit is not None and edit.edited_words is not None),
+    )
+    job = await asyncio.to_thread(store.get_job, clip.job_id)
+    source = await asyncio.to_thread(store.get_source, job.source_id)
+    # Separate cache identity: preview must never replace the current clip's crop path.
+    virtual = replace(
+        clip,
+        id=cut["id"],
+        **{key: cut[key] for key in ("start_s", "end_s", "start_word", "end_word")},
+    )
+    path = await asyncio.to_thread(
+        _crop_path_for, JobWorkspace(clip.job_id), virtual, source, metadata.ratio
+    )
+    return {
+        "clip": metadata,
+        "words": words,
+        "crop_path": path.to_dict(),
+        "groups": [[asdict(word) for word in group.words] for group in groups],
+    }
+
+
+@router.post("/clips/{clip_id}/alternatives/apply", response_model=ClipOut)
+@clip_serialized
+async def apply_alternate(clip_id: str, payload: AlternateCutIn) -> ClipOut:
+    _, cut = await _alternate(clip_id, payload)
+    return await _patch_clip(clip_id, ClipPatchIn(start_s=cut["start_s"], end_s=cut["end_s"]))
+
+
 @router.get("/clips/{clip_id}/words", response_model=list[WordOut])
 async def clip_words(clip_id: str) -> list[WordOut]:
     """Words for a clip — the caption editor's source of truth.
@@ -215,6 +293,10 @@ async def _refresh_crop_path(clip_id: str) -> dict:
 @router.patch("/clips/{clip_id}", response_model=ClipOut)
 @clip_serialized
 async def patch_clip(clip_id: str, payload: ClipPatchIn) -> ClipOut:
+    return await _patch_clip(clip_id, payload)
+
+
+async def _patch_clip(clip_id: str, payload: ClipPatchIn) -> ClipOut:
     """Trim, retitle, or keep/discard a clip.
 
     A trim re-derives the word range from the new times, so captions stay in
@@ -248,17 +330,7 @@ async def patch_clip(clip_id: str, payload: ClipPatchIn) -> ClipOut:
         if edit is not None and edit.edited_words is not None:
             # Preserve edits/removals inside the old range; add source words
             # only when the trim expands beyond that range.
-            edited_words = [
-                word
-                for word in edit.edited_words
-                if word["end"] > start_s and word["start"] < end_s
-            ]
-            edited_words.extend(
-                {"text": word.text, "start": word.start, "end": word.end, "speaker": word.speaker}
-                for index, word in enumerate(transcript.words[first:last], start=first)
-                if index < clip.start_word or index > clip.end_word
-            )
-            edited_words.sort(key=lambda word: word["start"])
+            edited_words = _words_for_range(clip, edit, transcript, start_s, end_s)
 
     await asyncio.to_thread(
         store.update_clip,
@@ -509,6 +581,19 @@ async def caption_styles() -> list[CaptionStyleOut]:
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
+
+
+def _words_for_range(clip, edit, transcript, start_s, end_s) -> list[dict]:
+    first, last = transcript.indices_in_range(start_s, end_s)
+    if edit is None or edit.edited_words is None:
+        return [asdict(word) for word in transcript.words[first:last]]
+    words = [word for word in edit.edited_words if word["end"] > start_s and word["start"] < end_s]
+    words.extend(
+        asdict(word)
+        for index, word in enumerate(transcript.words[first:last], start=first)
+        if index < clip.start_word or index > clip.end_word
+    )
+    return sorted(words, key=lambda word: word["start"])
 
 
 def _load_transcript(job_id: str) -> Transcript:

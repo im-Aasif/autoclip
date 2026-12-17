@@ -20,6 +20,7 @@ from .models import (
     JobStatus,
     Source,
     Transcript,
+    new_id,
     utcnow,
 )
 
@@ -270,6 +271,7 @@ def replace_clips(
     *,
     highlight_fingerprint: str | None = None,
     warnings: list[str] | None = None,
+    alternative_cuts: dict[str, list[dict]] | None = None,
 ) -> list[Clip]:
     """Swap in a fresh set of clips for a job.
 
@@ -310,9 +312,19 @@ def replace_clips(
                 for c in clips
             ],
         )
+        cuts = {}
+        for clip in clips:
+            alternatives = (alternative_cuts or {}).get(clip.id, [])
+            if alternatives:
+                original = {
+                    key: getattr(clip, key)
+                    for key in ("start_s", "end_s", "start_word", "end_word")
+                }
+                cuts[clip.id] = [dict(id=new_id(), **cut) for cut in [original, *alternatives]]
         conn.execute(
-            "UPDATE jobs SET highlight_fingerprint = ? WHERE id = ?",
-            (highlight_fingerprint or "", job_id),
+            "UPDATE jobs SET highlight_fingerprint = ?, selection_revision = ?, "
+            "selection_cuts_json = ? WHERE id = ?",
+            (highlight_fingerprint or "", new_id(), json.dumps(cuts), job_id),
         )
         if warnings is not None:
             conn.execute(
@@ -320,6 +332,15 @@ def replace_clips(
                 (json.dumps(warnings), job_id),
             )
     return clips
+
+
+def get_selection_cuts(job_id: str, clip_id: str) -> tuple[str | None, list[dict]]:
+    """Immutable alternate boundaries from the committed selection, never diagnostics."""
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT selection_revision, selection_cuts_json FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+    return (row[0], json.loads(row[1]).get(clip_id, [])) if row else (None, [])
 
 
 def get_highlight_fingerprint(job_id: str) -> str | None:
