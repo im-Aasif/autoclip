@@ -167,10 +167,7 @@ def snap_start_to_sentence(transcript: Transcript, index: int) -> int:
     # Never pull an opening back across a long break into a previous answer.
     if transcript.pause_before(index) > MAX_INTERNAL_PAUSE_S:
         return index
-    if (
-        any(segment.first_word == index + 1 for segment in transcript.segments)
-        and _include_leading_phrase(transcript, index + 1) == index
-    ):
+    if repairs_segment_start(transcript, index):
         return index
 
     # A start may move backward to recover missing context, but never forward
@@ -192,12 +189,39 @@ def snap_start_to_sentence(transcript: Transcript, index: int) -> int:
     return index
 
 
+def repairs_segment_start(transcript: Transcript, index: int) -> bool:
+    """The word just before an ASR segment belongs to its opening phrase."""
+    return (
+        index + 1 < len(transcript.words)
+        and any(segment.first_word == index + 1 for segment in transcript.segments)
+        and _include_leading_phrase(transcript, index + 1) == index
+    )
+
+
 def _include_leading_phrase(transcript: Transcript, index: int) -> int:
     """Repair a segment split inside a high-confidence opening phrase."""
     if index <= 0:
         return index
     previous = transcript.words[index - 1].text.strip(".,!?;:\"'").casefold()
     current = transcript.words[index].text.strip(".,!?;:\"'").casefold()
+    if (
+        transcript.words[index - 1].ends_sentence
+        or transcript.pause_before(index) > MAX_INTERNAL_PAUSE_S
+    ):
+        return index
+    if previous in {"i", "we", "you", "they"} and current in {
+        "need",
+        "want",
+        "can",
+        "could",
+        "will",
+        "would",
+        "should",
+        "must",
+        "have",
+        "do",
+    }:
+        return index - 1
     if (previous, current) == ("in", "order"):
         return index - 1
     return index

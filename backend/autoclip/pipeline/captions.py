@@ -174,6 +174,12 @@ DEFAULT_STYLE = "bold_pop"
 
 def get_style(key: str) -> CaptionStyle:
     style = PRESETS.get(key)
+    if style is None and key.startswith("custom_"):
+        from ..db import store
+
+        definition = store.get_caption_style(key)
+        if definition:
+            style = CaptionStyle(**definition)
     if style is None:
         raise ValueError(f"Unknown caption style {key!r}. Available: {', '.join(PRESETS)}")
     return style

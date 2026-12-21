@@ -198,6 +198,66 @@ async def test_local_choices_survive_editorial_checks_after_long_pause() -> None
     assert [(clip.start_word, clip.end_word) for clip in clips] == [(1, 140)]
 
 
+@pytest.mark.parametrize("start,end,hook", [(0, 1, "Why infrared"), (2, 4, "It reveals")])
+def test_exchange_recovers_missing_question_or_answer(start, end, hook):
+    words = [
+        Word(text, i, i + 1)
+        for i, text in enumerate(["Why", "infrared?", "It", "reveals", "galaxies."])
+    ]
+    transcript = Transcript(words=words)
+    candidate = ClipCandidate(start_word_index=start, end_word_index=end, hook=hook, score=90)
+    config = DetectionConfig(min_duration_s=1, max_duration_s=6)
+    decisions = []
+    clips = highlights.build_clips(
+        transcript, [candidate], config, job_id="qa", decisions=decisions
+    )
+    assert [(clip.start_word, clip.end_word) for clip in clips] == [(0, 4)]
+    assert decisions[0]["exchange_context"] == {"start_word": 0, "end_word": 4}
+    prompt = highlights._local_text(transcript, 0, 4)
+    assert "Question (0.00-2.00s)" in prompt and "[2]It" in prompt
+
+
+def test_exchange_respects_maximum_and_long_silence():
+    words = [
+        Word("Why", 0, 1),
+        Word("infrared?", 1, 2),
+        Word("Because", 2, 3),
+        Word("science.", 3, 4),
+    ]
+    transcript = Transcript(words=words)
+    assert highlights._exchange_context(transcript, 2, 3, 3) == (2, 3)
+    assert highlights._exchange_context(transcript, 0, 1, 3) == (0, 1)
+    words[2:] = [Word("Because", 20, 21), Word("science.", 21, 22)]
+    assert highlights._exchange_context(transcript, 2, 3, 30) == (2, 3)
+    assert highlights._exchange_context(transcript, 0, 1, 30) == (0, 1)
+    _, penalties = highlights._editorial_score(transcript, 0, 1, 90, hook_status="match")
+    assert any("closing question" in label for label in penalties)
+
+
+def test_local_choices_repair_subject_split_across_asr_segments():
+    transcript = Transcript.load(Path(__file__).parent / "fixtures" / "jwst_editorial.json")
+    assert boundaries.snap_start_to_sentence(transcript, 106) == 105
+    config = DetectionConfig(min_duration_s=15, max_duration_s=35)
+    window = highlights._make_window(transcript, 80, 176)
+    choices = highlights._local_choices(transcript, window, config)
+    assert "105 to 176" in choices
+    assert "106 to 176" not in choices
+    assert "90 to 140" in choices
+    _, penalties = highlights._editorial_score(transcript, 90, 176, 90, hook_status="match")
+    assert not any("opening" in label for label in penalties)
+
+
+def test_local_choices_cover_late_payoffs_and_longer_setups():
+    transcript = Transcript(words=[Word(f"Sentence{i}.", i * 5, (i + 1) * 5) for i in range(12)])
+    config = DetectionConfig(min_duration_s=10, max_duration_s=30)
+    window = highlights._local_windows(transcript, config)[0]
+    rows = [line for line in window.text.splitlines() if "s | " in line and " to " in line]
+    assert len(rows) == 5
+    assert rows[0].startswith("0 to 1 | 10.0s")
+    assert any(" to 11 | " in row for row in rows)
+    assert any(" | 30.0s | " in row for row in rows)
+
+
 def test_local_windows_do_not_bridge_short_answers_across_silence() -> None:
     transcript = Transcript(words=[Word("answer.", 0, 5), Word("another.", 25, 30)])
     assert highlights._local_windows(transcript, DetectionConfig(min_duration_s=20)) == []

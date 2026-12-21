@@ -77,6 +77,9 @@ class Job:
     provider: str = ""
     settings: dict[str, Any] = field(default_factory=dict)
     campaign: dict[str, Any] | None = None
+    parent_job_id: str | None = None
+    input_snapshot: dict[str, Any] | None = None
+    regeneration_key: str | None = None
     warnings: list[str] = field(default_factory=list)
     stage_timings: dict[str, float] = field(default_factory=dict)
     created_at: str = field(default_factory=utcnow)
@@ -96,6 +99,11 @@ class Job:
             provider=row["provider"],
             settings=json.loads(row["settings_json"] or "{}"),
             campaign=json.loads(row["campaign_json"]) if row["campaign_json"] else None,
+            parent_job_id=row["parent_job_id"],
+            input_snapshot=json.loads(row["input_snapshot_json"])
+            if row["input_snapshot_json"]
+            else None,
+            regeneration_key=row["regeneration_key"],
             warnings=json.loads(row["warnings_json"] or "[]"),
             stage_timings=json.loads(row["stage_timings_json"] or "{}"),
             created_at=row["created_at"],
@@ -146,6 +154,8 @@ class Clip:
     reason: str = ""
     status: ClipStatus = "candidate"
     user_trimmed: bool = False
+    revision: int = 0
+    origin: str = "auto"
     visual_review_required: bool = False
     visual_review_status: str = "pending"
     created_at: str = field(default_factory=utcnow)
@@ -170,6 +180,8 @@ class Clip:
             reason=row["reason"],
             status=row["status"],
             user_trimmed=bool(row["user_trimmed"]),
+            revision=row["revision"],
+            origin=row["origin"],
             visual_review_required=bool(row["visual_review_required"]),
             visual_review_status=row["visual_review_status"],
             created_at=row["created_at"],
@@ -206,6 +218,7 @@ class Export:
     ratio: str = "9:16"
     style: str = "bold_pop"
     size_bytes: int = 0
+    snapshot: dict[str, Any] | None = None
     created_at: str = field(default_factory=utcnow)
 
     @classmethod
@@ -217,5 +230,6 @@ class Export:
             ratio=row["ratio"],
             style=row["style"],
             size_bytes=row["size_bytes"],
+            snapshot=json.loads(row["snapshot_json"]) if row["snapshot_json"] else None,
             created_at=row["created_at"],
         )

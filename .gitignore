@@ -51,3 +51,6 @@ desktop.ini
 .env
 .env.*
 !.env.example
+
+# Demo video files (large binaries stay out of git; see demo/README.md)
+demo-videos/

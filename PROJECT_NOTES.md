@@ -1,5 +1,7 @@
 # AutoClip local pipeline investigation
 
+**New session? Start with the [development handoff](docs/DEVELOPMENT_HANDOFF.md)** for the current review, benchmark baseline, Magnitude experiment and remaining roadmap. The notes below are historical.
+
 ## Editorial pass 3: multilingual validation and selection (2026-11-29)
 
 Hook comparison now normalizes Unicode while retaining combining marks and

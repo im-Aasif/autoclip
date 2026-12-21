@@ -6,8 +6,10 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 
+from .. import paths
 from ..campaigns import Campaign, selection_guidance
 from ..config import load as load_settings
 from ..db import store
@@ -35,6 +37,8 @@ def _apply_overrides(settings, overrides: JobSettingsIn):
         merged.whisper.language = overrides.language
     if overrides.diarization is not None:
         merged.whisper.diarization = overrides.diarization
+    if overrides.profile is not None:
+        merged.clips.profile = overrides.profile
     if overrides.min_duration_s is not None:
         merged.clips.min_duration_s = overrides.min_duration_s
     if overrides.max_duration_s is not None:
@@ -72,8 +76,6 @@ async def create_job(payload: JobCreateIn) -> JobOut:
         }
         for field in ("min_duration_s", "max_duration_s", "max_clips"):
             value = getattr(profile, field)
-            if value is None and field in ("min_duration_s", "max_duration_s"):
-                value = getattr(profile, f"preferred_{field}")
             if value is not None:
                 setattr(settings.clips, field, value)
     settings = _apply_overrides(settings, payload.settings)
@@ -118,6 +120,18 @@ async def get_job(job_id: str) -> JobOut:
         raise HTTPException(status_code=404, detail="Job not found.")
     source = await asyncio.to_thread(store.get_source, job.source_id)
     return JobOut.of(job, source)
+
+
+@router.get("/{job_id}/thumbnail")
+async def job_thumbnail(job_id: str) -> FileResponse:
+    """Reuse the first prepared frame without decoding the source on dashboard loads."""
+    job = await asyncio.to_thread(store.get_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    thumbnail = paths.job_work_dir(job.id) / "thumbnails" / "thumb_00001.jpg"
+    if not thumbnail.is_file():
+        raise HTTPException(status_code=404, detail="No prepared thumbnail.")
+    return FileResponse(thumbnail, media_type="image/jpeg")
 
 
 @router.get("/{job_id}/events")

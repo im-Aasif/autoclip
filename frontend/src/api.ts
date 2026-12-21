@@ -46,6 +46,7 @@ export type JobStatus = 'queued' | 'running' | 'failed' | 'done' | 'cancelled'
 export interface Job {
   id: string
   source_id: string
+  parent_job_id?: string | null
   status: JobStatus
   current_stage: string
   progress: number
@@ -71,6 +72,48 @@ export interface ExportRecord {
   created_at: string
   download_url: string
   subtitle_download_url?: string | null
+  title?: string | null
+  clip_revision?: number | null
+  has_snapshot?: boolean
+}
+
+export interface ExportTask {
+  id: string
+  job_id: string
+  clip_id: string
+  title: string
+  clip_revision: number
+  ratio: string
+  style: string
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+  progress: number
+  stage: string
+  error: string | null
+  cancel_requested: boolean
+  attempts: number
+  created_at: string
+  updated_at: string
+  record: ExportRecord | null
+}
+
+export interface AlternateCut {
+  id: string
+  start_s: number
+  end_s: number
+  start_word: number
+  end_word: number
+}
+export interface AlternateRequest {
+  selection_revision: string
+  cut_id: string
+  expected_start_s: number
+  expected_end_s: number
+}
+export interface AlternatePreview {
+  clip: Clip
+  words: Word[]
+  crop_path: CropPath
+  groups: Word[][]
 }
 
 export type ClipStatus = 'candidate' | 'kept' | 'discarded' | 'exported'
@@ -93,6 +136,8 @@ export interface Clip {
   reason: string
   status: ClipStatus
   user_trimmed: boolean
+  revision?: number
+  origin?: 'auto' | 'manual'
   visual_review_required: boolean
   visual_review_status: 'pending' | 'reviewed' | 'issue_found'
   caption_style: string
@@ -132,7 +177,52 @@ export interface CropPath {
   segments: CropSegment[]
 }
 
+export interface TranscriptPage {
+  revision: string
+  total: number
+  offset: number
+  min_duration_s: number
+  max_duration_s: number
+  words: (Word & { index: number })[]
+}
+export interface TranscriptPreview {
+  transcript_revision: string
+  start_s: number
+  end_s: number
+  duration_s: number
+  words: Word[]
+}
+export interface TranscriptClipRequest {
+  transcript_revision: string
+  start_word: number
+  end_word: number
+  title: string
+  request_id: string
+}
+export interface RegenerationOptions {
+  request_id: string
+  profile?: string
+  provider?: string
+  min_duration_s?: number
+  max_duration_s?: number
+  max_clips?: number
+}
+export interface CustomStyleRequest {
+  label: string
+  base_style: string
+  font: string
+  size_ratio: number
+  primary: string
+  accent: string | null
+  outline: string
+  outline_width: number
+  margin_v_ratio: number
+  max_words: number
+  all_caps: boolean
+}
+
 export interface CaptionStyle {
+  custom?: boolean
   key: string
   label: string
   description: string
@@ -210,6 +300,7 @@ export interface SystemStatus {
 }
 
 export interface JobSettingsOverrides {
+  profile?: 'standard' | 'gaming' | 'podcast' | 'educational'
   provider?: string
   whisper_model?: string
   language?: string
@@ -306,8 +397,22 @@ export const api = {
   retryJob: (id: string) => request<Job>(`/api/jobs/${id}/retry`, { method: 'POST' }),
 
   listClips: (jobId: string) => request<Clip[]>(`/api/jobs/${jobId}/clips`),
+  getTranscript: (jobId: string, offset = 0) => request<TranscriptPage>(`/api/jobs/${jobId}/transcript?offset=${offset}&limit=150`),
+  previewTranscriptClip: (jobId: string, data: TranscriptClipRequest) => request<TranscriptPreview>(`/api/jobs/${jobId}/transcript-clips/preview`, { method: 'POST', body: JSON.stringify(data) }),
+  createTranscriptClip: (jobId: string, data: TranscriptClipRequest) => request<Clip>(`/api/jobs/${jobId}/transcript-clips`, { method: 'POST', body: JSON.stringify(data) }),
+  regenerate: (jobId: string, data: RegenerationOptions) => request<Job>(`/api/jobs/${jobId}/regenerate`, { method: 'POST', body: JSON.stringify(data) }),
+  createCaptionStyle: (data: CustomStyleRequest) => request<CaptionStyle>('/api/caption-styles', { method: 'POST', body: JSON.stringify(data) }),
   getClip: (clipId: string) => request<Clip>(`/api/clips/${clipId}`),
-  suggestPost: (clipId: string) => request<{ text: string }>(`/api/clips/${clipId}/post-suggestion`, { method: 'POST' }),
+  getAlternatives: (id: string) => request<{ selection_revision: string | null; cuts: AlternateCut[] }>(`/api/clips/${id}/alternatives`),
+  previewAlternative: (id: string, payload: AlternateRequest) => request<AlternatePreview>(`/api/clips/${id}/alternatives/preview`, { method: 'POST', body: JSON.stringify(payload) }),
+  applyAlternative: (id: string, payload: AlternateRequest) => request<Clip>(`/api/clips/${id}/alternatives/apply`, { method: 'POST', body: JSON.stringify(payload) }),
+  suggestPost: (exportId: string) => request<{ text: string }>(`/api/exports/${exportId}/post-suggestion`, { method: 'POST' }),
+  listExportTasks: (jobId: string) => request<ExportTask[]>(`/api/jobs/${jobId}/export-tasks`),
+  enqueueExport: (id: string, ratio: string, style: string, requestId: string) => request<ExportTask>(`/api/clips/${id}/export-tasks`, {
+    method: 'POST', body: JSON.stringify({ ratio, style, request_id: requestId }),
+  }),
+  cancelExport: (id: string) => request<ExportTask>(`/api/export-tasks/${id}/cancel`, { method: 'POST' }),
+  retryExport: (id: string) => request<ExportTask>(`/api/export-tasks/${id}/retry`, { method: 'POST' }),
 
   getCropPath: (clipId: string) => request<CropPath>(`/api/clips/${clipId}/crop-path`),
   getClipWords: (clipId: string) => request<Word[]>(`/api/clips/${clipId}/words`),
@@ -352,6 +457,7 @@ export const api = {
   deleteSecret: (key: string) =>
     request<void>(`/api/settings/secrets/${key}`, { method: 'DELETE' }),
 
+  thumbnailUrl: (jobId: string) => `/api/jobs/${jobId}/thumbnail`,
   mediaUrl: (jobId: string) => `/api/jobs/${jobId}/media`,
 }
 

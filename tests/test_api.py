@@ -46,7 +46,30 @@ def source(tmp_path) -> Source:
     )
 
 
+def test_project_thumbnail_uses_prepared_frame(client: TestClient, source: Source) -> None:
+    from autoclip import paths
+
+    job = store.create_job(Job(id=new_id(), source_id=source.id, status="done"))
+    url = f"/api/jobs/{job.id}/thumbnail"
+    assert client.get(url).status_code == 404
+    folder = paths.job_work_dir(job.id) / "thumbnails"
+    folder.mkdir(parents=True)
+    (folder / "thumb_00001.jpg").write_bytes(b"first-frame")
+    response = client.get(url)
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.content == b"first-frame"
+
+
 class TestHealthAndSystem:
+    def test_workspace_revalidates_entry_point(self, autoclip_home, tmp_path, monkeypatch):
+        (tmp_path / "assets").mkdir()
+        (tmp_path / "index.html").write_text("workspace", encoding="utf-8")
+        monkeypatch.setattr(app_module, "_STATIC_CANDIDATES", (tmp_path,))
+        monkeypatch.setenv(app_module.ENV_NO_WORKER, "1")
+        with TestClient(create_app()) as client:
+            for path in ("/", "/index.html", "/projects"):
+                assert client.get(path).headers["cache-control"] == "no-cache"
+
     def test_spa_cannot_serve_files_outside_static_root(self, tmp_path, monkeypatch):
         directory = tmp_path / "static"
         directory.mkdir()

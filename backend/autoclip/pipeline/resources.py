@@ -37,6 +37,17 @@ async def _finish_request(function, args, kwargs):
     return task.result()
 
 
+def request_owned(function):
+    """Finish a durable mutation even when its HTTP awaiter disconnects."""
+
+    @wraps(function)
+    async def wrapped(*args, **kwargs):
+        return await _finish_request(function, args, kwargs)
+
+    wrapped.__signature__ = signature(function, eval_str=True)
+    return wrapped
+
+
 def clip_serialized(function):
     """Serialize one clip's edits/exports without blocking unrelated review."""
     sig = signature(function, eval_str=True)

@@ -41,7 +41,7 @@ A **campaign** is a reusable set of preferences and review information for a par
 
 The campaign form starts with a few fields. Selecting a category can suggest an editable objective; custom text is preserved. Additional fields are under **More options**. Category guidance also exists in the backend, so the category influences selection even when an objective is blank. The supplied Foltyn GTA 6 profile is an example, not a requirement.
 
-When a job is created, AutoClip saves a **snapshot** (a copy at that moment) of its campaign. Later edits to the campaign do not change that job or its retries. For duration and clip count, explicit job options take precedence over campaign defaults, followed by global settings. Campaign duration limits take precedence over preferred durations; a preference can supply a default where a limit is absent.
+When a job is created, AutoClip saves a **snapshot** (a copy at that moment) of its campaign. Later edits to the campaign do not change that job or its retries. For duration and clip count, explicit job options take precedence over campaign defaults, followed by global settings. Preferred durations guide selection and ranking, never detection limits.
 
 Selection preferences guide the model. Publishing requirements and restrictions are presented for human review and are not automatically verified. The model only sees transcript text, so it cannot establish source eligibility, visual content, logos, copyright, or engagement. Campaign clips are flagged for visual review. Changing a trim, caption, style or ratio resets the recorded review status. See [Campaigns](CAMPAIGNS.md) for the full behavior and limitations.
 
@@ -51,7 +51,9 @@ The **transcription model** turns speech into timed text. A separate **language 
 
 Ollama can perform highlight selection on your machine once its model is downloaded. With a cloud provider, transcript text and relevant selection guidance are sent to that provider; the source video and audio are not sent to it for highlight selection. Cloud usage may cost money. A small model can miss good moments or return invalid suggestions, so review remains important.
 
-Provider adapters give the rest of the app a common way to request and validate suggestions. Campaign requests to Ollama use a structured JSON schema; generic requests use JSON mode. Invalid responses can be retried with validation feedback. If some transcript windows fail but others produce candidates, the job records a warning about incomplete coverage; a successful analysis with no candidates can finish without clips.
+Provider adapters give the rest of the app a common way to request and validate suggestions. Both generic and campaign jobs use a structured JSON schema with Ollama. Invalid responses can be retried with validation feedback. If some transcript windows fail but others produce candidates, the job records a warning about incomplete coverage; a successful analysis with no candidates can finish without clips.
+
+Local prompts group indexed words into questions, sentence endings and transcript fragments. Measured ranges offer alternative setups, not an exhaustive list. After checking the original hook, AutoClip can restore an adjacent question for a dependent answer or append the answer to an isolated question within the duration and pause limits. Opening on a transcription segment alone and ending on an unanswered question carry ranking penalties. These are heuristics, not semantic guarantees.
 
 Ollama can use longer transcript windows for longer clips while keeping its local context allocation bounded. If the requested minimum cannot fit alongside the prompt, shorten the minimum or the campaign guidance, or choose another provider. Existing successful selections are reused on retry; create a new job to rerun highlight selection.
 
@@ -65,7 +67,23 @@ For gameplay with a facecam, the review screen also offers **Facecam + gameplay*
 
 ### Captions, review and export
 
+For new selections with distinct overlapping alternatives, **Details → Compare cuts** previews the original and alternate boundaries without changing the saved clip. Compare playback, duration and transcript before applying. Alternatives are saved with the selection revision in SQLite, not read from diagnostic files; older jobs without that snapshot show no alternatives. Save or discard caption/layout drafts before comparing. Applying uses the same rules as manual trim: overlapping caption corrections and removals, style, layout and historical exports are retained, newly included words come from the transcript, and words outside the new range are removed. Applying resets the visual review check and an exported clip needs a new export. Restoring original boundaries does not restore caption edits removed by a narrower trim.
+
 The timed transcript provides the words and timing for captions. AutoClip supports four presets: bold pop, karaoke fill, clean lower and boxed. You can edit captions and choose a style in review. FFmpeg burns captions into the exported video using libass and bundled fonts. The preview helps with editing, but the rendered file is the final result to check.
+
+### User-controlled selections and styles
+
+**Regenerate selection** in Review creates a separate project selection from a verified copy of the cached original transcript. It inherits the original job's saved provider/model configuration, campaign guidance and settings, with explicit overrides for highlight style, provider, duration and clip count. Existing clips, edits and exports are not overwritten. The new job reuses transcription and stops for review instead of automatically exporting. Changed source media, missing cache provenance or altered transcripts fail explicitly. Copied prepared audio/thumbnails take additional disk space; original files are never linked for mutation.
+
+**Create from transcript** works even if discovery found no clips. Choose inclusive original word IDs, preview the source range, and append a manual candidate. This uses the original transcript, not edited captions, and enforces the job's saved duration limits and source boundaries. The transcript revision and request ID protect against stale ranges and duplicate retries. A manually selected clip retains the usual trim, caption, framing, visual-review and export controls.
+
+In **Captions**, save a reusable custom style with bundled fonts and bounded display controls. Styles are immutable: save a new one rather than changing a preset that existing clips may reference. Select a saved style to apply it; saving alone does not change any clip. Export requests also snapshot the actual style parameters, so later work cannot alter an old render.
+
+### Durable export queue
+
+Review exports are saved as persistent render requests before rendering begins. Once enqueue is acknowledged, you can navigate away or close the tab; the local server continues processing. Reopen Review to see the queue's progress, cancel work or retry failures. Retry uses the **saved snapshot**, so export again to include newer edits. The server must remain running to process work; after a restart it resumes interrupted requests, while explicit cancellations stay cancelled.
+
+Each request freezes the clip revision, transcript/caption edits, trim, style, ratio, layout, source identity, campaign and render settings. Editing during a render does not change that request. A completed older revision appears in history but cannot mark a newer edit exported. Publishing suggestions use the selected export's saved transcript, not the current clip; older exports without snapshots still download but cannot generate suggestions. Workers share the same resource gate as processing jobs to avoid competing for the GPU. This is a single-local-server design, not a multi-process queue.
 
 ## Where your data lives
 
@@ -87,8 +105,8 @@ A **frontend** is the part shown in your browser; the **backend** handles data a
 
 | Location | What it does |
 | --- | --- |
-| [frontend/src/pages/](../frontend/src/pages/) | Screens for creating jobs, campaigns, progress, review and settings. |
-| [frontend/src/components/](../frontend/src/components/) | Reusable controls, including caption editing, playback, trimming and split-layout editing. |
+| [frontend/src/](../frontend/src/) | Vue screens for creating jobs, campaigns, progress, review and settings. |
+| [frontend/src/review/](../frontend/src/review/) | Review controls, including caption editing, playback, trimming and split-layout editing. |
 | [backend/autoclip/app.py](../backend/autoclip/app.py) | Starts the local web application and serves the built interface. |
 | [backend/autoclip/api/](../backend/autoclip/api/) | Handles requests between the browser and backend. |
 | [backend/autoclip/cli.py](../backend/autoclip/cli.py) | Commands such as `serve`, `doctor` and `clip`. |
@@ -102,7 +120,7 @@ A **frontend** is the part shown in your browser; the **backend** handles data a
 
 ## Technical notes for contributors
 
-The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports` and `campaigns`. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
+The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports`, `export_tasks`, `caption_styles` and `campaigns`. Export tasks and exports store immutable render snapshots; clips have edit revisions for stale-completion checks. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
 
 Highlight suggestions refer to **word indices** rather than asking the model to calculate timestamps. The app looks up the measured timing and validates the returned indices. This reduces timing errors but does not make model output infallible. Campaign selection text is treated as untrusted input and is subject to independent validation and a length limit; these safeguards cannot guarantee resistance to every misleading prompt.
 

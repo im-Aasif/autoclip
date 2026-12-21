@@ -21,7 +21,7 @@ def test_campaign_api_and_frozen_job(monkeypatch, tmp_path):
             "/api/jobs", json={"source_id": seed_source.id, "campaign_id": seed["id"]}
         )
         seed_settings = store.get_job(seed_job.json()["id"]).settings["clips"]
-        assert (seed_settings["min_duration_s"], seed_settings["max_duration_s"]) == (20, 45)
+        assert (seed_settings["min_duration_s"], seed_settings["max_duration_s"]) == (15, 35)
         created = client.post(
             "/api/campaigns",
             json={

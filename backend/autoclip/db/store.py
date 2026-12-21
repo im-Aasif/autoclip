@@ -20,6 +20,7 @@ from .models import (
     JobStatus,
     Source,
     Transcript,
+    new_id,
     utcnow,
 )
 
@@ -82,8 +83,9 @@ def create_job(job: Job) -> Job:
             """
             INSERT INTO jobs (id, source_id, status, current_stage, progress, error,
                               provider, settings_json, stage_timings_json, created_at,
-                              updated_at, started_at, finished_at, campaign_json, warnings_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              updated_at, started_at, finished_at, campaign_json, warnings_json,
+                              parent_job_id, input_snapshot_json, regeneration_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job.id,
@@ -101,9 +103,40 @@ def create_job(job: Job) -> Job:
                 job.finished_at,
                 json.dumps(job.campaign, ensure_ascii=False) if job.campaign else None,
                 json.dumps(job.warnings),
+                job.parent_job_id,
+                json.dumps(job.input_snapshot) if job.input_snapshot else None,
+                job.regeneration_key,
             ),
         )
     return job
+
+
+def job_by_regeneration_key(key: str) -> Job | None:
+    with connection() as conn:
+        row = conn.execute("SELECT * FROM jobs WHERE regeneration_key = ?", (key,)).fetchone()
+    return Job.from_row(row) if row else None
+
+
+def list_caption_styles() -> list[dict]:
+    with connection() as conn:
+        rows = conn.execute("SELECT definition_json FROM caption_styles ORDER BY rowid").fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+def get_caption_style(key: str) -> dict | None:
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT definition_json FROM caption_styles WHERE id = ?", (key,)
+        ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def create_caption_style(definition: dict) -> None:
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO caption_styles (id, definition_json) VALUES (?, ?)",
+            (definition["key"], json.dumps(definition)),
+        )
 
 
 def list_campaigns() -> list[dict]:
@@ -264,12 +297,54 @@ def get_transcript(job_id: str) -> Transcript | None:
 # --------------------------------------------------------------------------
 
 
+def manual_clip_by_key(key: str) -> Clip | None:
+    with connection() as conn:
+        row = conn.execute("SELECT * FROM clips WHERE creation_key = ?", (key,)).fetchone()
+    return Clip.from_row(row) if row else None
+
+
+def append_manual_clip(clip: Clip, key: str) -> Clip:
+    """Append, never replace a reviewed selection; concurrent requests get unique ranks."""
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT * FROM clips WHERE creation_key = ?", (key,)).fetchone()
+        if existing:
+            return Clip.from_row(existing)
+        job = conn.execute("SELECT status FROM jobs WHERE id = ?", (clip.job_id,)).fetchone()
+        if job is None or job[0] in ("queued", "running"):
+            raise ValueError("Processing started while selecting words. Wait for it to finish.")
+        clip.rank = conn.execute(
+            "SELECT COALESCE(MAX(rank), 0) + 1 FROM clips WHERE job_id = ?", (clip.job_id,)
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO clips (id, job_id, rank, start_s, end_s, start_word, end_word, title, "
+            "reason, visual_review_required, created_at, origin, creation_key) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?)",
+            (
+                clip.id,
+                clip.job_id,
+                clip.rank,
+                clip.start_s,
+                clip.end_s,
+                clip.start_word,
+                clip.end_word,
+                clip.title,
+                clip.reason,
+                clip.visual_review_required,
+                clip.created_at,
+                key,
+            ),
+        )
+    return get_clip(clip.id)
+
+
 def replace_clips(
     job_id: str,
     clips: list[Clip],
     *,
     highlight_fingerprint: str | None = None,
     warnings: list[str] | None = None,
+    alternative_cuts: dict[str, list[dict]] | None = None,
 ) -> list[Clip]:
     """Swap in a fresh set of clips for a job.
 
@@ -310,9 +385,19 @@ def replace_clips(
                 for c in clips
             ],
         )
+        cuts = {}
+        for clip in clips:
+            alternatives = (alternative_cuts or {}).get(clip.id, [])
+            if alternatives:
+                original = {
+                    key: getattr(clip, key)
+                    for key in ("start_s", "end_s", "start_word", "end_word")
+                }
+                cuts[clip.id] = [dict(id=new_id(), **cut) for cut in [original, *alternatives]]
         conn.execute(
-            "UPDATE jobs SET highlight_fingerprint = ? WHERE id = ?",
-            (highlight_fingerprint or "", job_id),
+            "UPDATE jobs SET highlight_fingerprint = ?, selection_revision = ?, "
+            "selection_cuts_json = ? WHERE id = ?",
+            (highlight_fingerprint or "", new_id(), json.dumps(cuts), job_id),
         )
         if warnings is not None:
             conn.execute(
@@ -320,6 +405,15 @@ def replace_clips(
                 (json.dumps(warnings), job_id),
             )
     return clips
+
+
+def get_selection_cuts(job_id: str, clip_id: str) -> tuple[str | None, list[dict]]:
+    """Immutable alternate boundaries from the committed selection, never diagnostics."""
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT selection_revision, selection_cuts_json FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+    return (row[0], json.loads(row[1]).get(clip_id, [])) if row else (None, [])
 
 
 def get_highlight_fingerprint(job_id: str) -> str | None:
@@ -413,7 +507,7 @@ def update_clip(
     assignments = ", ".join(f"{name} = ?" for name in fields)
     with connection() as conn:
         conn.execute(
-            f"UPDATE clips SET {assignments} WHERE id = ?",
+            f"UPDATE clips SET {assignments}, revision = revision + 1 WHERE id = ?",
             (*fields.values(), clip_id),
         )
         if not isinstance(edited_words, _Unset):
@@ -451,6 +545,7 @@ def upsert_clip_edit(edit: ClipEdit) -> ClipEdit:
                 json.dumps(edit.layout) if edit.layout is not None else None,
             ),
         )
+        conn.execute("UPDATE clips SET revision = revision + 1 WHERE id = ?", (edit.clip_id,))
     return edit
 
 
@@ -469,8 +564,9 @@ def create_export(export: Export) -> Export:
     with connection() as conn:
         conn.execute(
             """
-            INSERT INTO exports (id, clip_id, path, ratio, style, size_bytes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO exports (id, clip_id, path, ratio, style, size_bytes,
+                                 created_at, snapshot_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 export.id,
@@ -480,6 +576,7 @@ def create_export(export: Export) -> Export:
                 export.style,
                 export.size_bytes,
                 export.created_at,
+                json.dumps(export.snapshot) if export.snapshot is not None else None,
             ),
         )
     return export

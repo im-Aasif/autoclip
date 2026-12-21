@@ -151,6 +151,43 @@ async def test_valid_legacy_selection_promotes_without_losing_review(
     assert store.get_export("export").path == "result.mp4"
 
 
+async def test_profile_and_activity_are_part_of_selection_provenance(
+    initialised_db, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from autoclip.pipeline import activity
+    from autoclip.pipeline import runner as module
+
+    runner = make_runner(tmp_path)
+    runner.settings.clips.profile = "gaming"
+    measured = activity.Activity(audio=(0.5,))
+    calls = []
+
+    async def detect(transcript, provider, config, **kwargs):
+        calls.append((config.profile, kwargs["activity"]))
+        return [Clip(id="gaming", job_id=runner.job.id, start_s=0, end_s=1)]
+
+    async def release():
+        pass
+
+    monkeypatch.setattr(activity, "measure", lambda *args: measured)
+    monkeypatch.setattr(
+        module, "build_provider", lambda *a: SimpleNamespace(name="local", release=release)
+    )
+    monkeypatch.setattr(module.highlights, "detect", detect)
+    await runner._stage_highlights(Transcript(), [])
+    await runner._stage_highlights(Transcript(), [])
+    assert calls == [("gaming", measured)]
+    measured = activity.Activity()
+    with pytest.raises(PipelineError, match="preserved"):
+        await runner._stage_highlights(Transcript(), [])
+    runner.settings.clips.profile = "podcast"
+    with pytest.raises(PipelineError, match="preserved"):
+        await runner._stage_highlights(Transcript(), [])
+    assert store.get_clip("gaming") is not None
+
+
 async def test_retry_after_clip_commit_preserves_review_and_export(
     initialised_db, tmp_path, monkeypatch
 ):

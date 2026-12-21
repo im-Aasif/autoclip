@@ -217,6 +217,8 @@ class PipelineRunner:
         self._stage_timings = {}
 
         try:
+            if self.job.input_snapshot:
+                self._check_selection_inputs()
             with self._timed_stage(Stage.PREPARE):
                 audio = self._stage_prepare()
             with self._timed_stage(Stage.TRANSCRIBE):
@@ -229,7 +231,11 @@ class PipelineRunner:
             with self._timed_stage(Stage.CAPTIONS):
                 self._stage_captions(clips, transcript)
             with self._timed_stage(Stage.EXPORT):
-                self._stage_export(clips, transcript, crop_paths)
+                if self.job.input_snapshot:
+                    # A regenerated selection is for review, not automatic rendering.
+                    self._finish_stage(Stage.EXPORT)
+                else:
+                    self._stage_export(clips, transcript, crop_paths)
             self._check_cancelled()
         except JobCancelled:
             store.update_job(self.job.id, status="cancelled", finished_at=utcnow(), progress=0.0)
@@ -321,9 +327,27 @@ class PipelineRunner:
         self._finish_stage(stage)
         return self.workspace.audio
 
+    def _check_selection_inputs(self) -> None:
+        snapshot = self.job.input_snapshot
+        if snapshot and (
+            self._source_key() != snapshot["source_identity"]
+            or not self.workspace.transcript.exists()
+            or cache.file_digest(self.workspace.transcript) != snapshot["transcript_revision"]
+        ):
+            raise PipelineError(
+                "Cached selection inputs changed; original work is preserved.",
+                stage=Stage.TRANSCRIBE,
+            )
+
     def _stage_transcribe(self, audio: Path) -> Transcript:
         stage = Stage.TRANSCRIBE
         self._check_cancelled()
+
+        if self.job.input_snapshot:
+            self._check_selection_inputs()
+            transcript = Transcript.load(self.workspace.transcript)
+            self._finish_stage(stage)
+            return transcript
 
         transcript_key = cache.fingerprint(
             [
@@ -413,6 +437,21 @@ class PipelineRunner:
             config.schema_output = True
         provider_settings = self.settings.providers.get(provider_name, ProviderSettings())
         config_key = asdict(config)
+        if config.profile == "standard":
+            config_key.pop("profile")  # Keep pre-profile selections reusable.
+        else:
+            config_key["profile_version"] = 1
+        activity = None
+        if config.profile == "gaming":
+            from .activity import measure
+
+            activity = await asyncio.to_thread(
+                measure,
+                self.workspace.audio,
+                self.workspace.thumbnails if self.source.has_video else None,
+            )
+            self._check_cancelled()
+            config_key["activity"] = asdict(activity)
         if not config.schema_output:
             config_key.pop("schema_output")
         if config.preferred_min_duration_s is None:
@@ -423,21 +462,33 @@ class PipelineRunner:
             config_key.pop("campaign_duration_ranking")
         if not config.campaign_guidance:
             config_key.pop("campaign_guidance")  # Preserve existing generic-job cache keys.
-        highlight_key = cache.fingerprint(
-            [
-                "highlights-v4" if provider_name == "ollama" else "highlights-v3",
-                asdict(transcript),
-                [asdict(silence) for silence in silences],
-                config_key,
-                provider_name,
-                provider_settings.model,
-                provider_settings.base_url,
-                load_prompt(config.prompt_version),
-            ]
+
+        def selection_key(version: str) -> str:
+            return cache.fingerprint(
+                [
+                    version,
+                    asdict(transcript),
+                    [asdict(silence) for silence in silences],
+                    config_key,
+                    provider_name,
+                    provider_settings.model,
+                    provider_settings.base_url,
+                    load_prompt(config.prompt_version),
+                ]
+            )
+
+        highlight_key = selection_key(
+            "highlights-v6" if provider_name == "ollama" else "highlights-v4-hosted"
         )
         selection = self.workspace.root / "selection.json"
         provenance, existing = store.get_highlight_selection(self.job.id)
         reuse = provenance == highlight_key
+        # A retry must preserve previously committed selections and user edits.
+        previous = (
+            ("highlights-v5", "highlights-v4") if provider_name == "ollama" else ("highlights-v3",)
+        )
+        if existing and not reuse and any(provenance == selection_key(v) for v in previous):
+            reuse = True
         if provenance is None and cache.matches(selection, highlight_key):
             try:
                 legacy_ids = json.loads(selection.read_text(encoding="utf-8"))
@@ -471,6 +522,7 @@ class PipelineRunner:
                     config,
                     job_id=self.job.id,
                     silences=silences,
+                    activity=activity,
                     diagnostics_path=self.workspace.root / "highlights_diagnostics.json",
                     on_progress=self._stage_progress(stage),
                 )
@@ -491,6 +543,7 @@ class PipelineRunner:
 
         diagnostics_file = self.workspace.root / "highlights_diagnostics.json"
         selection_warnings = None
+        alternative_cuts = {}
         if diagnostics_file.exists():
             diagnostics = json.loads(diagnostics_file.read_text(encoding="utf-8"))
             failed = sum(item.get("status") == "failed" for item in diagnostics.get("windows", []))
@@ -506,11 +559,19 @@ class PipelineRunner:
                     "Review the source and detection settings."
                 )
             selection_warnings = warnings
+            for window in diagnostics.get("windows", []):
+                for decision in window.get("decisions", []):
+                    if decision.get("alternative_cuts") and decision.get("clip_id"):
+                        alternative_cuts[decision["clip_id"]] = decision["alternative_cuts"]
         if self.job.campaign:
             for clip in clips:
                 clip.visual_review_required = True
         store.replace_clips(
-            self.job.id, clips, highlight_fingerprint=highlight_key, warnings=selection_warnings
+            self.job.id,
+            clips,
+            highlight_fingerprint=highlight_key,
+            warnings=selection_warnings,
+            alternative_cuts=alternative_cuts,
         )
         self._finish_stage(stage)
         return clips
@@ -605,7 +666,6 @@ class PipelineRunner:
         stage = Stage.EXPORT
         self._check_cancelled()
 
-        source_path = Path(self.source.path)
         destination_dir = paths.exports_dir() / self.job.id
         destination_dir.mkdir(parents=True, exist_ok=True)
 
@@ -630,20 +690,15 @@ class PipelineRunner:
                 / export.output_filename(clip.title or f"clip-{clip.rank}", ratio)
             )
 
-            request = export.ExportRequest(
-                source=source_path,
+            request = export.make_request(
+                clip=clip,
+                source=self.source,
                 destination=destination,
-                start_s=clip.start_s,
-                end_s=clip.end_s,
                 crop_path=crop_path,
                 words=words,
                 style=style,
                 ratio=ratio,
-                words_are_edited=bool(edit is not None and edit.edited_words is not None),
-                has_video=self.source.has_video,
-                layout=(
-                    export.SplitLayout.model_validate(edit.layout) if edit and edit.layout else None
-                ),
+                edit=edit,
             )
             fingerprint = export.request_fingerprint(request, self.settings.export)
             reusable = next(
@@ -670,6 +725,20 @@ class PipelineRunner:
                 cancelled=self._is_cancelled,
             )
 
+            from .render_snapshot import capture
+
+            snapshot = capture(
+                clip=clip,
+                source=self.source,
+                edit=edit,
+                transcript=transcript,
+                campaign=self.job.campaign,
+                settings=self.settings.export,
+                ratio=ratio,
+                style=style.key,
+                centre_only=self.settings.export.centre_crop,
+            )
+            snapshot["crop_path"] = crop_path.to_dict()
             store.create_export(
                 Export(
                     id=export_id,
@@ -678,6 +747,7 @@ class PipelineRunner:
                     ratio=ratio,
                     style=style.key,
                     size_bytes=destination.stat().st_size,
+                    snapshot=snapshot,
                 )
             )
             store.update_clip(clip.id, status="exported")

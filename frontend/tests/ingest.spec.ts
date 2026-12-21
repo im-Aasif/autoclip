@@ -1,5 +1,26 @@
 import { expect, test } from '@playwright/test'
 
+test('highlight style is submitted without replacing a custom length', async ({ page }) => {
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/sources/youtube') return route.fulfill({ json: { id: 'demo' } })
+    if (path === '/api/jobs' && route.request().method() === 'POST') {
+      return route.fulfill({ json: { id: 'job-1' } })
+    }
+    if (['/api/jobs', '/api/providers/status'].includes(path)) return route.fulfill({ json: [] })
+    await route.fulfill({ status: 404, json: { detail: 'Not found' } })
+  })
+  await page.goto('/')
+  await page.getByText('Project options').click()
+  await page.getByLabel('Min length (s)').fill('12')
+  await page.getByLabel('Highlight style').selectOption('gaming')
+  await expect(page.getByLabel('Min length (s)')).toHaveValue('12')
+  await page.getByLabel('YouTube URL').fill('https://youtube.com/watch?v=test')
+  const job = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/jobs'))
+  await page.getByRole('button', { name: 'Find highlights', exact: true }).click()
+  expect((await job).postDataJSON().settings).toEqual({ profile: 'gaming', min_duration_s: 12 })
+})
+
 test('dropping a file during URL import does not start another ingest', async ({ page }) => {
   const posts: { path: string; body: unknown }[] = []
   let release!: () => void
@@ -26,17 +47,17 @@ test('dropping a file during URL import does not start another ingest', async ({
   })
 
   await page.goto('/')
-  await page.getByLabel('Paste a link').fill('https://youtube.com/watch?v=test')
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await page.getByLabel('YouTube URL').fill('https://youtube.com/watch?v=test')
+  await page.getByRole('button', { name: 'Find highlights', exact: true }).click()
   await expect.poll(() => posts.length).toBe(1)
-  await expect(page.getByRole('button', { name: 'Fetching…' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Importing…' })).toBeDisabled()
 
   const transfer = await page.evaluateHandle(() => {
     const data = new DataTransfer()
     data.items.add(new File(['video'], 'test.mp4', { type: 'video/mp4' }))
     return data
   })
-  const dropResult = await page.getByText('Drop video or audio').evaluate((element, dataTransfer) => {
+  const dropResult = await page.getByText('Choose a file or drop it here').evaluate((element, dataTransfer) => {
     const event = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer })
     const dispatched = element.dispatchEvent(event)
     return { cancelable: event.cancelable, defaultPrevented: event.defaultPrevented, dispatched }

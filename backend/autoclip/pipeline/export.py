@@ -70,6 +70,33 @@ class ExportRequest:
         return self.end_s - self.start_s
 
 
+def make_request(
+    *,
+    clip,
+    source,
+    destination: Path,
+    crop_path: CropPath,
+    words: list[Word],
+    style: CaptionStyle,
+    ratio: str,
+    edit=None,
+) -> ExportRequest:
+    """One construction path for pipeline, synchronous and queued exports."""
+    return ExportRequest(
+        source=Path(source.path),
+        destination=destination,
+        start_s=clip.start_s,
+        end_s=clip.end_s,
+        crop_path=crop_path,
+        words=words,
+        style=style,
+        ratio=ratio,
+        has_video=source.has_video,
+        words_are_edited=bool(edit is not None and edit.edited_words is not None),
+        layout=SplitLayout.model_validate(edit.layout) if edit and edit.layout else None,
+    )
+
+
 def ratio_dimensions(ratio: str) -> tuple[int, int]:
     if ratio not in RATIOS:
         raise ExportError(f"Unknown ratio {ratio!r}. Available: {', '.join(RATIOS)}")
@@ -382,7 +409,7 @@ def _export_clip(
         "-t",
         f"{request.duration_s:.4f}",
         "-i",
-        str(request.source),
+        str(request.source.absolute()),
     ]
     if not request.has_video:
         # A finite background gives audio-only inputs a real video stream.
@@ -414,7 +441,7 @@ def _export_clip(
         str(AUDIO_SAMPLE_RATE),
         "-movflags",
         "+faststart",
-        str(temporary_output),
+        str(temporary_output.absolute()),
     ]
 
     try:

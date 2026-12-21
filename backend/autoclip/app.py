@@ -1,6 +1,6 @@
 """FastAPI application — REST API plus the built frontend, on one port.
 
-Serving the compiled React bundle from the same origin as the API is what keeps
+Serving the compiled Vue bundle from the same origin as the API is what keeps
 AutoClip a single process with no CORS configuration, no second port, and no
 Node.js at runtime.
 """
@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, db, paths
 from .api import api_router
 from .jobs.events import broker
+from .jobs.exports import queue as export_queue
 from .jobs.queue import queue
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     worker_enabled = os.environ.get(ENV_NO_WORKER) != "1"
     if worker_enabled:
         await queue.start()
+        await export_queue.start()
     else:
         log.info("Job worker disabled by %s=1.", ENV_NO_WORKER)
 
@@ -65,7 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         if worker_enabled:
-            await queue.stop()
+            await asyncio.gather(queue.stop(), export_queue.stop())
 
 
 def create_app() -> FastAPI:
@@ -137,10 +139,12 @@ def _mount_frontend(app: FastAPI) -> None:
         candidate = (directory / full_path).resolve()
         if not candidate.is_relative_to(directory.resolve()):
             return JSONResponse(status_code=404, content={"detail": "Not found."})
-        if full_path and candidate.is_file():
+        index = directory / "index.html"
+        if full_path and candidate.is_file() and candidate != index.resolve():
             return FileResponse(candidate)
 
-        return FileResponse(directory / "index.html")
+        # Revalidate the entry point after upgrades, not the hashed Vite assets.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     log.info("Serving the frontend from %s", directory)
 

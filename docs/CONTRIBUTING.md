@@ -26,7 +26,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` serves on 5173 and proxies `/api` to 8000, so run `autoclip serve`
+`npm run dev` serves on 5174 and proxies `/api` to 8000, so run `autoclip serve`
 alongside it for hot reload against a live backend.
 
 ## Before you open a PR

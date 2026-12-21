@@ -29,6 +29,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from ..profiles import GUIDANCE, HighlightProfile
+
 log = logging.getLogger(__name__)
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
@@ -128,6 +130,13 @@ class DetectionConfig:
     preferred_min_duration_s: float | None = None
     preferred_max_duration_s: float | None = None
     schema_output: bool = False
+    profile: HighlightProfile = "standard"
+
+    @property
+    def pause_limit_s(self) -> float:
+        from ..pipeline.boundaries import MAX_INTERNAL_PAUSE_S
+
+        return 5.0 if self.profile == "gaming" else MAX_INTERNAL_PAUSE_S
 
 
 @dataclass
@@ -268,6 +277,7 @@ def render_window_prompt(window: TranscriptWindow, config: DetectionConfig) -> s
 
     return (
         (f"{config.campaign_guidance}\n\n" if config.campaign_guidance else "")
+        + GUIDANCE[config.profile]
         + f"Transcript section, words {window.first_word} to {window.last_word}.\n"
         f"Each word is tagged with its index as [index]word.\n"
         "The following (start-end s) values are measured source times. "
