@@ -263,6 +263,12 @@ def main():
     parser.add_argument("--max-duration", type=float, default=35)
     parser.add_argument("--max-clips", type=int, default=3)
     parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.0,
+        help="Local benchmark only (0–1); freeze a separate plan when changing this.",
+    )
+    parser.add_argument(
         "--category", choices=sorted(PRESETS), help="Compare generic and category prompts"
     )
     parser.add_argument(
@@ -282,8 +288,11 @@ def main():
         parser.error("Duration range must be positive and increasing.")
     if not 1 <= args.max_clips <= 50:
         parser.error("Max clips must be between 1 and 50.")
+    if not 0 <= args.temperature <= 1:
+        parser.error("--temperature must be between 0 and 1.")
     transcript = Transcript.load(args.transcript)
     config = DetectionConfig(
+        temperature=args.temperature,
         profile=args.profile,
         schema_output=True,
         min_duration_s=args.min_duration,
