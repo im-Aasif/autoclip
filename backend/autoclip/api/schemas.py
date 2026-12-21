@@ -82,6 +82,7 @@ class JobCreateIn(BaseModel):
 
 
 class JobOut(BaseModel):
+    parent_job_id: str | None = None
     id: str
     source_id: str
     status: str
@@ -104,6 +105,7 @@ class JobOut(BaseModel):
         return cls(
             id=job.id,
             source_id=job.source_id,
+            parent_job_id=job.parent_job_id,
             status=job.status,
             current_stage=job.current_stage,
             progress=job.progress,
@@ -191,6 +193,7 @@ class ClipOut(BaseModel):
     status: str
     user_trimmed: bool
     revision: int = 0
+    origin: Literal["auto", "manual"] = "auto"
     visual_review_required: bool = False
     visual_review_status: Literal["pending", "reviewed", "issue_found"] = "pending"
     caption_style: str = "bold_pop"
@@ -222,6 +225,7 @@ class ClipOut(BaseModel):
             status=clip.status,
             user_trimmed=clip.user_trimmed,
             revision=clip.revision,
+            origin=clip.origin,
             visual_review_required=clip.visual_review_required,
             visual_review_status=clip.visual_review_status,
             caption_style=edit.caption_style if edit else "bold_pop",
@@ -287,7 +291,40 @@ class ExportTaskOut(BaseModel):
     record: ExportOut | None = None
 
 
+class RegenerateIn(BaseModel):
+    request_id: str = Field(min_length=1, max_length=128)
+    profile: HighlightProfile | None = None
+    provider: str | None = None
+    min_duration_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max_duration_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max_clips: int | None = Field(default=None, ge=1, le=50)
+
+
+class TranscriptClipIn(BaseModel):
+    transcript_revision: str
+    start_word: int = Field(ge=0)
+    end_word: int = Field(ge=0)
+    title: str = Field(default="", max_length=200)
+    request_id: str = Field(min_length=1, max_length=128)
+
+
+class CustomStyleIn(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    label: str = Field(min_length=1, max_length=80)
+    base_style: str = "bold_pop"
+    font: Literal["Anton", "Inter"] | None = None
+    size_ratio: float | None = Field(default=None, ge=0.02, le=0.10, allow_inf_nan=False)
+    primary: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    accent: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    outline: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    outline_width: float | None = Field(default=None, ge=0, le=8, allow_inf_nan=False)
+    margin_v_ratio: float | None = Field(default=None, ge=0.04, le=0.40, allow_inf_nan=False)
+    max_words: int | None = Field(default=None, ge=1, le=12)
+    all_caps: bool | None = None
+
+
 class CaptionStyleOut(BaseModel):
+    custom: bool = False
     key: str
     label: str
     description: str

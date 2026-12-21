@@ -7,11 +7,13 @@ import TrimBar from './review/TrimBar.vue'
 import LayoutEditor from './review/LayoutEditor.vue'
 import Exports from './review/Exports.vue'
 import AlternateCuts from './review/AlternateCuts.vue'
+import SelectionTools from './review/SelectionTools.vue'
+import CustomStyle from './review/CustomStyle.vue'
 
 const props = defineProps<{ jobId: string }>()
 const { job, clips, clip, styles, loading, load, operation, error, busy, locked, dirty, layout,
   range, words, savedWords, wordsDirty, transcript, retry, dialog, update, patch, appearance,
-  edit, saveWords, saveLayout, select, finish } = useReview(props.jobId)
+  edit, saveWords, saveLayout, select, finish, addClip } = useReview(props.jobId)
 const player = ref<InstanceType<typeof Player>>()
 const exportsPanel = ref<InstanceType<typeof Exports>>()
 const time = ref(0)
@@ -72,6 +74,7 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
     <p v-if="loading" role="status">Loading clips…</p>
     <div v-else-if="error" role="alert">{{ error }} <button @click="load">Retry</button></div>
     <p v-else>No clips found for this project.</p>
+    <SelectionTools v-if="job && !loading" v-model:operation="operation" :job="job" :locked="locked" @created="addClip" />
   </main>
   <main v-else class="workspace">
     <nav aria-label="Ranked clips" class="rail panel overflow-auto">
@@ -82,7 +85,7 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
       <ol>
         <li v-for="(item, i) in clips" :key="item.id" class="relative">
           <button class="cut" :aria-label="`Select clip ${i+1}: ${item.title}`" :aria-pressed="item.id === clip.id" :disabled="busy" @click="select(item.id)">
-            <small class="flex justify-between">#{{ String(item.rank).padStart(2, '0') }} <span v-if="item.score != null">{{ item.score }}/100</span></small>
+            <small class="flex justify-between">#{{ String(item.rank).padStart(2, '0') }} <span v-if="item.origin === 'manual'">Manual</span><span v-else-if="item.score != null">{{ item.score }}/100</span></small>
             <strong>{{ item.title }}</strong>
             <small>{{ formatDuration(item.start_s) }} · {{ item.duration_s.toFixed(1) }}s
               <span v-if="item.status !== 'candidate'" class="capitalize ml-1">{{ item.status }}</span>
@@ -100,6 +103,7 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
       <div>
         <div class="stage-tools flex items-center gap-2 flex-wrap">
           <small>Source preview</small>
+          <SelectionTools v-if="job" v-model:operation="operation" :job="job" :locked="locked" @created="addClip" @open="player?.pause()" />
           <div class="badge mr-auto">{{ layout ? '9:16' : clip.ratio }}</div>
           <button :disabled="locked" @click="quick = !quick">{{ quick ? 'Advanced editing' : 'Quick review' }}</button>
           <button :aria-expanded="details" aria-controls="inspector" @click="details = !details">Inspector</button>
@@ -122,7 +126,9 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
       </div>
       <Exports ref="exportsPanel" v-model:operation="operation" :job-id="jobId" :clips="clips" :locked="locked" @update="update" />
       <div v-show="section === 'Details'" class="summary">
-        <div v-if="clip.score != null" class="badge done">Score {{ clip.score }}/100</div>
+        <p v-if="job?.parent_job_id"><RouterLink :to="`/jobs/${job.parent_job_id}/clips`">Original selection</RouterLink> · Separate regenerated selection</p>
+        <div v-if="clip.origin === 'manual'" class="badge">Transcript-selected clip</div>
+        <div v-else-if="clip.score != null" class="badge done">Score {{ clip.score }}/100</div>
         <h2>{{ clip.title }}</h2>
         <section v-if="clip.hook"><h3>Opening</h3><p class="quote">{{ clip.hook }}</p></section>
         <section v-if="!quick"><h3>Why this clip</h3><p>{{ clip.reason }}</p></section>
@@ -160,6 +166,7 @@ onScopeDispose(() => window.removeEventListener('keydown', shortcut))
           <select aria-label="Caption style" :value="clip.caption_style" :disabled="locked" @change="appearance({ caption_style: ($event.target as HTMLSelectElement).value })">
             <option v-for="style in styles" :key="style.key" :value="style.key">{{ style.label }}</option>
           </select>
+          <CustomStyle v-model:operation="operation" :styles="styles" :current="clip.caption_style" :locked="locked" @open="player?.pause()" @saved="styles = [...styles, $event]" />
           <h2>Transcript</h2>
           <p v-if="transcript === 'loading'">Loading…</p>
           <div v-else-if="transcript === 'error'"><p>Could not load the transcript.</p><button @click="retry++">Retry transcript</button></div>

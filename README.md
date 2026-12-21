@@ -160,7 +160,8 @@ Keys are stored in the operating system's keyring when available. If a keyring i
 3. Under **Options → Highlight style**, keep **Standard** or choose **Gaming** (challenges and reactions), **Podcast** (questions and answers), or **Educational** (examples and takeaways). Styles guide selection without changing your minimum or maximum length. Gaming allows pauses of up to five seconds and uses local audio peaks and thumbnail changes to help rank spoken moments. It cannot find silent gameplay by itself. You can also select a campaign to supply additional guidance and limits.
 4. Start the job and wait while AutoClip downloads or prepares the source, transcribes it, and finds clips. The first job can take longer while models are downloaded.
 5. Open a suggested clip to review it. Adjust the trim, captions, style, or aspect ratio as needed. For gameplay with a facecam, **Facecam + gameplay** lets you draw the two regions and save a split layout for the clip.
-6. Export and download the MP4 from the review screen. Watch the exported file before posting: AI picks, captions, framing, and campaign requirements need human review.
+6. Need another take? **Regenerate selection** creates a separate selection from the verified cached transcript without overwriting existing clips or edits. **Create from transcript** previews and adds a manual word range, even if discovery found no clips. Under **Captions**, you can save reusable custom styles and select them for other clips.
+7. Export and download the MP4 from the review screen. Watch the exported file before posting: AI picks, captions, framing, and campaign requirements need human review.
 
 To download captions separately, enable **Also write an .srt sidecar** in
 **Settings → Export** before rendering. If the clip has timed captions, its

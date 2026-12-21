@@ -46,6 +46,7 @@ export type JobStatus = 'queued' | 'running' | 'failed' | 'done' | 'cancelled'
 export interface Job {
   id: string
   source_id: string
+  parent_job_id?: string | null
   status: JobStatus
   current_stage: string
   progress: number
@@ -136,6 +137,7 @@ export interface Clip {
   status: ClipStatus
   user_trimmed: boolean
   revision?: number
+  origin?: 'auto' | 'manual'
   visual_review_required: boolean
   visual_review_status: 'pending' | 'reviewed' | 'issue_found'
   caption_style: string
@@ -175,7 +177,52 @@ export interface CropPath {
   segments: CropSegment[]
 }
 
+export interface TranscriptPage {
+  revision: string
+  total: number
+  offset: number
+  min_duration_s: number
+  max_duration_s: number
+  words: (Word & { index: number })[]
+}
+export interface TranscriptPreview {
+  transcript_revision: string
+  start_s: number
+  end_s: number
+  duration_s: number
+  words: Word[]
+}
+export interface TranscriptClipRequest {
+  transcript_revision: string
+  start_word: number
+  end_word: number
+  title: string
+  request_id: string
+}
+export interface RegenerationOptions {
+  request_id: string
+  profile?: string
+  provider?: string
+  min_duration_s?: number
+  max_duration_s?: number
+  max_clips?: number
+}
+export interface CustomStyleRequest {
+  label: string
+  base_style: string
+  font: string
+  size_ratio: number
+  primary: string
+  accent: string | null
+  outline: string
+  outline_width: number
+  margin_v_ratio: number
+  max_words: number
+  all_caps: boolean
+}
+
 export interface CaptionStyle {
+  custom?: boolean
   key: string
   label: string
   description: string
@@ -350,6 +397,11 @@ export const api = {
   retryJob: (id: string) => request<Job>(`/api/jobs/${id}/retry`, { method: 'POST' }),
 
   listClips: (jobId: string) => request<Clip[]>(`/api/jobs/${jobId}/clips`),
+  getTranscript: (jobId: string, offset = 0) => request<TranscriptPage>(`/api/jobs/${jobId}/transcript?offset=${offset}&limit=150`),
+  previewTranscriptClip: (jobId: string, data: TranscriptClipRequest) => request<TranscriptPreview>(`/api/jobs/${jobId}/transcript-clips/preview`, { method: 'POST', body: JSON.stringify(data) }),
+  createTranscriptClip: (jobId: string, data: TranscriptClipRequest) => request<Clip>(`/api/jobs/${jobId}/transcript-clips`, { method: 'POST', body: JSON.stringify(data) }),
+  regenerate: (jobId: string, data: RegenerationOptions) => request<Job>(`/api/jobs/${jobId}/regenerate`, { method: 'POST', body: JSON.stringify(data) }),
+  createCaptionStyle: (data: CustomStyleRequest) => request<CaptionStyle>('/api/caption-styles', { method: 'POST', body: JSON.stringify(data) }),
   getClip: (clipId: string) => request<Clip>(`/api/clips/${clipId}`),
   getAlternatives: (id: string) => request<{ selection_revision: string | null; cuts: AlternateCut[] }>(`/api/clips/${id}/alternatives`),
   previewAlternative: (id: string, payload: AlternateRequest) => request<AlternatePreview>(`/api/clips/${id}/alternatives/preview`, { method: 'POST', body: JSON.stringify(payload) }),

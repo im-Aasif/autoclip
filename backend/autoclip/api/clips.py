@@ -30,6 +30,7 @@ from .schemas import (
     CaptionStyleOut,
     ClipOut,
     ClipPatchIn,
+    CustomStyleIn,
     ExportOut,
     ExportRequestIn,
     LayoutPatchIn,
@@ -276,6 +277,11 @@ async def clip_crop_path(clip_id: str) -> dict:
 
     cached = JobWorkspace(clip.job_id).crop_path(clip.id)
     if not cached.exists():
+        if clip.origin == "manual":
+            # Appended transcript clips have not passed through the pipeline's
+            # reframe stage. Compute their review crop instead of showing a
+            # permanent centre crop that could disagree with the final export.
+            return await _refresh_crop_path(clip_id)
         # Audio-only sources and pre-reframe jobs legitimately have none; the
         # client falls back to a centre crop.
         raise HTTPException(status_code=404, detail="No crop path for this clip yet.")
@@ -584,10 +590,16 @@ async def job_media(job_id: str) -> FileResponse:
 
 @router.get("/caption-styles", response_model=list[CaptionStyleOut])
 async def caption_styles() -> list[CaptionStyleOut]:
-    """Style presets, with enough detail for the UI to approximate them in CSS."""
+    """Built-ins and immutable user styles, available across projects."""
+    definitions = await asyncio.to_thread(store.list_caption_styles)
+    styles = [
+        *captions_module.PRESETS.values(),
+        *(captions_module.CaptionStyle(**definition) for definition in definitions),
+    ]
     return [
         CaptionStyleOut(
             key=style.key,
+            custom=style.key.startswith("custom_"),
             label=style.label,
             description=style.description,
             preview={
@@ -604,8 +616,33 @@ async def caption_styles() -> list[CaptionStyleOut]:
                 "maxWords": style.max_words,
             },
         )
-        for style in captions_module.PRESETS.values()
+        for style in styles
     ]
+
+
+@router.post("/caption-styles", response_model=CaptionStyleOut, status_code=201)
+async def create_caption_style(payload: CustomStyleIn) -> CaptionStyleOut:
+    try:
+        base = await asyncio.to_thread(captions_module.get_style, payload.base_style)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    fields = payload.model_dump(exclude_unset=True, exclude={"base_style", "label"})
+    # Only accent accepts null (to disable highlighting); other omitted/null controls inherit.
+    fields = {key: value for key, value in fields.items() if value is not None or key == "accent"}
+    if payload.font:
+        fields["font_file"] = {"Anton": "Anton-Regular.ttf", "Inter": "Inter-Variable.ttf"}[
+            payload.font
+        ]
+    key = f"custom_{new_id()}"
+    style = replace(
+        base,
+        key=key,
+        label=payload.label,
+        description=f"Custom style based on {base.label}.",
+        **fields,
+    )
+    await asyncio.to_thread(store.create_caption_style, asdict(style))
+    return next(style for style in await caption_styles() if style.key == key)
 
 
 # --------------------------------------------------------------------------

@@ -168,6 +168,17 @@ def _migration_v8(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX idx_export_tasks_job ON export_tasks(job_id, created_at)")
 
 
+def _migration_v9(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE jobs ADD COLUMN parent_job_id TEXT REFERENCES jobs(id)")
+    conn.execute("ALTER TABLE jobs ADD COLUMN input_snapshot_json TEXT")
+    conn.execute("ALTER TABLE jobs ADD COLUMN regeneration_key TEXT")
+    conn.execute("CREATE UNIQUE INDEX idx_regeneration_request ON jobs(regeneration_key)")
+    conn.execute("ALTER TABLE clips ADD COLUMN origin TEXT NOT NULL DEFAULT 'auto'")
+    conn.execute("ALTER TABLE clips ADD COLUMN creation_key TEXT")
+    conn.execute("CREATE UNIQUE INDEX idx_manual_clip_request ON clips(creation_key)")
+    conn.execute("CREATE TABLE caption_styles (id TEXT PRIMARY KEY, definition_json TEXT NOT NULL)")
+
+
 #: Ordered migrations. Index + 1 is the resulting ``user_version``.
 #: Append only — never edit a migration that has shipped.
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
@@ -179,6 +190,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _migration_v6,
     _migration_v7,
     _migration_v8,
+    _migration_v9,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

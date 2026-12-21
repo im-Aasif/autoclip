@@ -71,6 +71,14 @@ For new selections with distinct overlapping alternatives, **Details → Compare
 
 The timed transcript provides the words and timing for captions. AutoClip supports four presets: bold pop, karaoke fill, clean lower and boxed. You can edit captions and choose a style in review. FFmpeg burns captions into the exported video using libass and bundled fonts. The preview helps with editing, but the rendered file is the final result to check.
 
+### User-controlled selections and styles
+
+**Regenerate selection** in Review creates a separate project selection from a verified copy of the cached original transcript. It inherits the original job's saved provider/model configuration, campaign guidance and settings, with explicit overrides for highlight style, provider, duration and clip count. Existing clips, edits and exports are not overwritten. The new job reuses transcription and stops for review instead of automatically exporting. Changed source media, missing cache provenance or altered transcripts fail explicitly. Copied prepared audio/thumbnails take additional disk space; original files are never linked for mutation.
+
+**Create from transcript** works even if discovery found no clips. Choose inclusive original word IDs, preview the source range, and append a manual candidate. This uses the original transcript, not edited captions, and enforces the job's saved duration limits and source boundaries. The transcript revision and request ID protect against stale ranges and duplicate retries. A manually selected clip retains the usual trim, caption, framing, visual-review and export controls.
+
+In **Captions**, save a reusable custom style with bundled fonts and bounded display controls. Styles are immutable: save a new one rather than changing a preset that existing clips may reference. Select a saved style to apply it; saving alone does not change any clip. Export requests also snapshot the actual style parameters, so later work cannot alter an old render.
+
 ### Durable export queue
 
 Review exports are saved as persistent render requests before rendering begins. Once enqueue is acknowledged, you can navigate away or close the tab; the local server continues processing. Reopen Review to see the queue's progress, cancel work or retry failures. Retry uses the **saved snapshot**, so export again to include newer edits. The server must remain running to process work; after a restart it resumes interrupted requests, while explicit cancellations stay cancelled.
@@ -112,7 +120,7 @@ A **frontend** is the part shown in your browser; the **backend** handles data a
 
 ## Technical notes for contributors
 
-The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports`, `export_tasks` and `campaigns`. Export tasks and exports store immutable render snapshots; clips have edit revisions for stale-completion checks. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
+The database contains `sources`, `jobs`, `transcripts`, `clips`, `clip_edits`, `exports`, `export_tasks`, `caption_styles` and `campaigns`. Export tasks and exports store immutable render snapshots; clips have edit revisions for stale-completion checks. Jobs also store campaign snapshots and warnings; clip edits can store a split layout. SQLite migrations are append-only: changing a migration that has already run would leave existing and fresh databases with different schemas. SQLite uses write-ahead logging, and connections are per thread.
 
 Highlight suggestions refer to **word indices** rather than asking the model to calculate timestamps. The app looks up the measured timing and validates the returned indices. This reduces timing errors but does not make model output infallible. Campaign selection text is treated as untrusted input and is subject to independent validation and a length limit; these safeguards cannot guarantee resistance to every misleading prompt.
 

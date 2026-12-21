@@ -13,7 +13,7 @@ const name = (job: Job) => job.source?.title || job.source?.filename || job.id
 const visible = computed(() => {
   const query = search.value.trim().toLowerCase()
   return items.value.filter(job => (active.value === filters[0] || active.value === labels[job.status]) &&
-    [name(job), job.source?.filename, job.campaign?.name].some(s => s?.toLowerCase().includes(query)))
+    [name(job), job.source?.filename, job.campaign?.name, job.id].some(s => s?.toLowerCase().includes(query)))
 })
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 async function refresh() {
@@ -47,6 +47,7 @@ async function refresh() {
           </div>
           <div class="min-w-0">
             <strong class="block truncate" :title="name(job)">{{ name(job) }}</strong>
+            <small v-if="job.parent_job_id" class="block truncate">Regenerated selection · {{ job.id }}</small>
             <small class="block truncate">{{ job.campaign?.name || (job.source?.type === 'youtube' ? 'YouTube' : 'Local file') }}<template v-if="job.source?.duration_s"> · {{ formatDuration(job.source.duration_s) }}</template></small>
           </div>
         </div>

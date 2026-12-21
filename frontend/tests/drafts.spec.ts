@@ -64,14 +64,14 @@ test('quick review keeps the rationale and saves decisions without editing contr
   await page.goto('/jobs/job-1/clips')
   await page.getByText('Quick review', { exact: true }).click()
   await expect(page.getByText(clip.reason)).toBeVisible()
-  await expect(page.getByText('Caption style')).toHaveCount(0)
+  await expect(page.getByText('Caption style', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Keep', exact: true }).click()
   await expect(page.getByText('1 clips · 1 kept')).toBeVisible()
   await page.getByRole('button', { name: 'Reject', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
   await page.getByText('Advanced editing').click()
   await page.getByRole('button', { name: 'Captions', exact: true }).click()
-  await expect(page.getByText('Caption style')).toBeVisible()
+  await expect(page.getByText('Caption style', { exact: true })).toBeVisible()
 })
 
 test('layout save locks editing until the response and resumes navigation', async ({ page }) => {

@@ -57,6 +57,10 @@ export function useReview(jobId: string) {
     } catch { if (valid) transcript.value = 'error' }
   })
 
+  function addClip(result: Clip) {
+    clips.value = [...clips.value.filter(c => c.id !== result.id), result].sort((a, b) => a.rank - b.rank)
+    selected.value = result.id
+  }
   function update(result: Clip) {
     clips.value = clips.value.map(c => c.id === result.id ? result : c)
   }
@@ -141,5 +145,5 @@ export function useReview(jobId: string) {
   })
   return { job, clips, clip, styles, loading, load, operation, error, busy, locked, dirty, layout,
     range, words, savedWords, wordsDirty, transcript, retry, dialog, update, patch, appearance,
-    edit, saveWords, saveLayout, select, finish }
+    edit, saveWords, saveLayout, select, finish, addClip }
 }

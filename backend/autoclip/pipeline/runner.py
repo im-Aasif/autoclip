@@ -217,6 +217,8 @@ class PipelineRunner:
         self._stage_timings = {}
 
         try:
+            if self.job.input_snapshot:
+                self._check_selection_inputs()
             with self._timed_stage(Stage.PREPARE):
                 audio = self._stage_prepare()
             with self._timed_stage(Stage.TRANSCRIBE):
@@ -229,7 +231,11 @@ class PipelineRunner:
             with self._timed_stage(Stage.CAPTIONS):
                 self._stage_captions(clips, transcript)
             with self._timed_stage(Stage.EXPORT):
-                self._stage_export(clips, transcript, crop_paths)
+                if self.job.input_snapshot:
+                    # A regenerated selection is for review, not automatic rendering.
+                    self._finish_stage(Stage.EXPORT)
+                else:
+                    self._stage_export(clips, transcript, crop_paths)
             self._check_cancelled()
         except JobCancelled:
             store.update_job(self.job.id, status="cancelled", finished_at=utcnow(), progress=0.0)
@@ -321,9 +327,27 @@ class PipelineRunner:
         self._finish_stage(stage)
         return self.workspace.audio
 
+    def _check_selection_inputs(self) -> None:
+        snapshot = self.job.input_snapshot
+        if snapshot and (
+            self._source_key() != snapshot["source_identity"]
+            or not self.workspace.transcript.exists()
+            or cache.file_digest(self.workspace.transcript) != snapshot["transcript_revision"]
+        ):
+            raise PipelineError(
+                "Cached selection inputs changed; original work is preserved.",
+                stage=Stage.TRANSCRIBE,
+            )
+
     def _stage_transcribe(self, audio: Path) -> Transcript:
         stage = Stage.TRANSCRIBE
         self._check_cancelled()
+
+        if self.job.input_snapshot:
+            self._check_selection_inputs()
+            transcript = Transcript.load(self.workspace.transcript)
+            self._finish_stage(stage)
+            return transcript
 
         transcript_key = cache.fingerprint(
             [

@@ -14,7 +14,7 @@ from autoclip import app, config, db, paths
 from autoclip.api.clips import _crop_key
 from autoclip.db import store
 from autoclip.db.models import Clip, Job, Source
-from autoclip.pipeline import cache
+from autoclip.pipeline import cache, prepare
 from autoclip.pipeline.reframe.croppath import centre_crop
 from autoclip.pipeline.runner import JobWorkspace
 from autoclip.pipeline.transcript import Transcript, Word
@@ -71,7 +71,10 @@ def seed(root: Path) -> None:
             source_id=source.id,
             status="done",
             progress=1,
-            settings={"export": {"centre_crop": True}},
+            settings={
+                "export": {"centre_crop": True},
+                "clips": {"min_duration_s": 0.5, "max_duration_s": 4},
+            },
         )
     )
     clip = Clip(
@@ -94,6 +97,18 @@ def seed(root: Path) -> None:
     )
     workspace = JobWorkspace(job.id)
     Transcript(words=[Word("Sample", 1.5, 2.4)]).save(workspace.transcript)
+    prepare.extract_audio(media, workspace.audio, duration_s=4)
+    cache.record(
+        workspace.transcript,
+        cache.fingerprint(
+            [
+                "transcript-v1",
+                cache.source_key(source),
+                cache.file_digest(workspace.audio),
+                config.Settings.model_validate(job.settings).whisper.model_dump(),
+            ]
+        ),
+    )
     # Deliberately off-centre: the default centre crop would show blue.
     crop = centre_crop(640, 360, 2)
     crop.segments[0].keyframes[0].x = 0

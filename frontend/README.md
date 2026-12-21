@@ -4,7 +4,9 @@ From `frontend/`, run `npm ci` and `npm run dev` (port 5174; API proxy to 8000).
 
 Routes: import (`/`), Projects (`/projects`), progress (`/jobs/:jobId`), Review (`/jobs/:jobId/clips`), Settings (`/settings`) and optional Campaigns (`/campaigns`). In Review, use Space for playback, ↑/↓ to select clips and K/R to keep/reject when focus is outside a control. Trim handles support arrows, Page Up/Down and Home/End. Exports are durably queued on the server. Once enqueue is acknowledged, you can leave or close the tab; reopen Review for progress, cancel and retry. Retry uses the saved snapshot; export again for newer edits. Keep the local server running, or restart it to resume interrupted requests.
 
-For an optional live media check, build first, then run `uv run --no-sync python frontend/smoke/media.py` from the repository root with Chrome, FFmpeg and the project Python environment installed. This starts FastAPI and its workers with a temporary database. A generated clip checks server-owned rendering across a Review reload, off-centre and alternate cropping, split framing, timed subtitles and burned captions. It does not test model inference or pixel-identical typography.
+Review also offers **Regenerate selection** (a separate review-only project from verified cached transcription), **Create from transcript** (preview and append an original word range), and **Captions → Create reusable caption style**. Existing edits/exports are preserved; saved styles are immutable and must be explicitly selected to apply.
+
+For an optional live media check, build first, then run `uv run --no-sync python frontend/smoke/media.py` from the repository root with Chrome, FFmpeg and the project Python environment installed. This starts FastAPI and its workers with a temporary database. A generated clip checks server-owned rendering across a Review reload, off-centre and alternate cropping, split framing, timed subtitles, burned captions, manual transcript clipping and a saved custom style render. It does not test model inference or pixel-identical typography.
 
 ## Desktop wireframes (px)
 
