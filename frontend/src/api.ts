@@ -147,6 +147,7 @@ export interface Clip {
 }
 
 export interface Word {
+  break_before?: boolean
   text: string
   start: number
   end: number

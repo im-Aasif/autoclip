@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 
 class ExportQueue:
-    def __init__(self):
+    def __init__(self) -> None:
         self._task: asyncio.Task | None = None
         self._wakeup: asyncio.Event | None = None
         self._stopping = False

@@ -12,7 +12,7 @@ from ..jobs.exports import queue
 from ..pipeline import render_snapshot
 from ..pipeline.resources import clip_serialized
 from ..pipeline.runner import JobWorkspace
-from .clips import _ensure_editable, _load_transcript
+from .clips import _ensure_editable, _load_transcript, _require_job
 from .schemas import ExportOut, ExportTaskIn, ExportTaskOut
 
 router = APIRouter(prefix="/api", tags=["exports"])
@@ -65,7 +65,7 @@ async def enqueue_export(clip_id: str, payload: ExportTaskIn):
     if clip is None:
         raise HTTPException(status_code=404, detail="Clip not found.")
     await _ensure_editable(clip)
-    job = await asyncio.to_thread(store.get_job, clip.job_id)
+    job = await _require_job(clip.job_id)
     source = await asyncio.to_thread(store.get_source, job.source_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Source not found.")

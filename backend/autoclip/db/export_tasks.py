@@ -54,7 +54,10 @@ def enqueue(task_id: str, clip_id: str, job_id: str, snapshot: dict, key: str | 
             "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (task_id, clip_id, job_id, key, json.dumps(snapshot), now, now),
         )
-    return get(task_id)
+    task = get(task_id)
+    if task is None:
+        raise RuntimeError("New export task not found after insert")
+    return task
 
 
 def recover() -> None:

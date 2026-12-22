@@ -227,13 +227,13 @@ def update_job(
         if value is not None:
             fields[name] = value
 
-    for name, value in (
+    for name, optional_value in (
         ("error", error),
         ("started_at", started_at),
         ("finished_at", finished_at),
     ):
-        if not isinstance(value, _Unset):
-            fields[name] = value
+        if not isinstance(optional_value, _Unset):
+            fields[name] = optional_value
 
     assignments = ", ".join(f"{name} = ?" for name in fields)
     with connection() as conn:
@@ -335,7 +335,10 @@ def append_manual_clip(clip: Clip, key: str) -> Clip:
                 key,
             ),
         )
-    return get_clip(clip.id)
+    saved = get_clip(clip.id)
+    if saved is None:
+        raise RuntimeError("New clip not found after insert")
+    return saved
 
 
 def replace_clips(

@@ -236,9 +236,9 @@ def _display_rotation(video: dict) -> int:
     return 0
 
 
-def _as_int(value: object) -> int | None:
+def _as_int(value: str | int | float | None) -> int | None:
     try:
-        return int(value)  # type: ignore[arg-type]
+        return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
 
@@ -375,12 +375,13 @@ def _pump_progress(
     on_progress: ProgressCallback,
     cancelled: Callable[[], bool] | None,
 ) -> None:
-    assert proc.stdout is not None
+    stdout = proc.stdout
+    assert stdout is not None
     lines: queue.Queue[str | None] = queue.Queue()
 
     def read_progress() -> None:
         try:
-            for line in proc.stdout:
+            for line in stdout:
                 lines.put(line)
         finally:
             lines.put(None)
