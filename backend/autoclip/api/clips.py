@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from .. import paths
 from ..config import load as load_settings
 from ..db import store
-from ..db.models import Export, new_id
+from ..db.models import Export, Job, new_id
 from ..pipeline import cache, ffmpeg, render_snapshot
 from ..pipeline import captions as captions_module
 from ..pipeline import export as export_module
@@ -195,7 +195,7 @@ async def preview_alternate(clip_id: str, payload: AlternateCutIn) -> dict:
         height=height,
         cleanup=not (edit is not None and edit.edited_words is not None),
     )
-    job = await asyncio.to_thread(store.get_job, clip.job_id)
+    job = await _require_job(clip.job_id)
     source = await asyncio.to_thread(store.get_source, job.source_id)
     # Separate cache identity: preview must never replace the current clip's crop path.
     virtual = replace(
@@ -210,7 +210,13 @@ async def preview_alternate(clip_id: str, payload: AlternateCutIn) -> dict:
         "clip": metadata,
         "words": words,
         "crop_path": path.to_dict(),
-        "groups": [[asdict(word) for word in group.words] for group in groups],
+        "groups": [
+            [
+                dict(asdict(word), break_before=i == group.line_break)
+                for i, word in enumerate(group.words)
+            ]
+            for group in groups
+        ],
     }
 
 
@@ -259,7 +265,15 @@ async def caption_plan(clip_id: str) -> dict:
         height=height,
         cleanup=not (edit is not None and edit.edited_words is not None),
     )
-    return {"groups": [[asdict(word) for word in group.words] for group in groups]}
+    return {
+        "groups": [
+            [
+                dict(asdict(word), break_before=i == group.line_break)
+                for i, word in enumerate(group.words)
+            ]
+            for group in groups
+        ]
+    }
 
 
 @router.get("/clips/{clip_id}/crop-path")
@@ -286,7 +300,7 @@ async def clip_crop_path(clip_id: str) -> dict:
         # client falls back to a centre crop.
         raise HTTPException(status_code=404, detail="No crop path for this clip yet.")
 
-    job = await asyncio.to_thread(store.get_job, clip.job_id)
+    job = await _require_job(clip.job_id)
     source = await asyncio.to_thread(store.get_source, job.source_id)
     edit = await asyncio.to_thread(store.get_clip_edit, clip_id)
     ratio = edit.ratio if edit else job.settings.get("export", {}).get("ratio", "9:16")
@@ -306,7 +320,9 @@ async def clip_crop_path(clip_id: str) -> dict:
 @serialized
 async def _refresh_crop_path(clip_id: str) -> dict:
     clip = await asyncio.to_thread(store.get_clip, clip_id)
-    job = await asyncio.to_thread(store.get_job, clip.job_id)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    job = await _require_job(clip.job_id)
     source = await asyncio.to_thread(store.get_source, job.source_id)
     edit = await asyncio.to_thread(store.get_clip_edit, clip_id)
     ratio = edit.ratio if edit else job.settings.get("export", {}).get("ratio", "9:16")
@@ -339,10 +355,10 @@ async def _patch_clip(clip_id: str, payload: ClipPatchIn) -> ClipOut:
 
     trimmed = payload.start_s is not None or payload.end_s is not None
     start_word = end_word = None
-    edited_words = store.UNSET
+    edited_words: list[dict] | store._Unset = store.UNSET
 
     if trimmed:
-        job = await asyncio.to_thread(store.get_job, clip.job_id)
+        job = await _require_job(clip.job_id)
         source = await asyncio.to_thread(store.get_source, job.source_id)
         if source is None or end_s > source.duration_s:
             raise HTTPException(status_code=400, detail="Trim exceeds the source duration.")
@@ -427,7 +443,7 @@ async def put_layout(clip_id: str, payload: LayoutPatchIn) -> ClipOut:
     if clip is None:
         raise HTTPException(status_code=404, detail="Clip not found.")
     await _ensure_editable(clip)
-    job = await asyncio.to_thread(store.get_job, clip.job_id)
+    job = await _require_job(clip.job_id)
     source = await asyncio.to_thread(store.get_source, job.source_id)
     if payload.layout is not None and (source is None or not source.has_video):
         raise HTTPException(status_code=400, detail="Split layout requires a video source.")
@@ -668,6 +684,13 @@ def _load_transcript(job_id: str) -> Transcript:
     if not workspace.transcript.exists():
         raise HTTPException(status_code=404, detail="This job has no transcript yet.")
     return Transcript.load(workspace.transcript)
+
+
+async def _require_job(job_id: str) -> Job:
+    job = await asyncio.to_thread(store.get_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return job
 
 
 async def _ensure_editable(clip) -> None:

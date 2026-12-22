@@ -63,13 +63,13 @@ class OpenAIProvider(LLMProvider):
         return AsyncOpenAI(**kwargs)
 
     def _is_local(self) -> bool:
-        return bool(self.base_url) and (
+        return self.base_url is not None and (
             "localhost" in self.base_url or "127.0.0.1" in self.base_url
         )
 
     async def _complete(self, system: str, user: str, config: DetectionConfig) -> str:
         client = self._client()
-        request = {
+        request: dict[str, object] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},

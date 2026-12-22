@@ -230,7 +230,9 @@ class ClipOut(BaseModel):
             visual_review_status=clip.visual_review_status,
             caption_style=edit.caption_style if edit else "bold_pop",
             ratio=edit.ratio if edit else "9:16",
-            layout=edit.layout if edit else None,
+            layout=SplitLayout.model_validate(edit.layout)
+            if edit and edit.layout is not None
+            else None,
             exports=[ExportOut.of(e) for e in (exports or [])],
         )
 

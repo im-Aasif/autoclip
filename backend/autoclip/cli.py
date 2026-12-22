@@ -232,12 +232,12 @@ def doctor() -> None:
             "token with [cyan]autoclip config set-secret huggingface_token[/cyan]."
         )
 
-    for missing, extra in (
+    for unavailable, extra in (
         (not deps.faster_whisper, "faster-whisper"),
         (not deps.mediapipe, "mediapipe"),
         (not deps.scenedetect, "scenedetect"),
     ):
-        if missing:
+        if unavailable:
             remediation.append(
                 f"[cyan]{extra}[/cyan] is not installed — reinstall AutoClip's core "
                 "dependencies with [cyan]uv pip install -e '.[dev]'[/cyan]."

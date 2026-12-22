@@ -132,12 +132,12 @@ def build_video_filtergraph(
             raise ExportError("Split layout requires a video source and 9:16 output.")
         top_h = round(out_h * request.layout.top_fraction / 2) * 2
         bottom_h = out_h - top_h
-        parts = ["[0:v]split=2[face_source][game_source]"]
+        split_parts = ["[0:v]split=2[face_source][game_source]"]
         for label, region, height in (
             ("face", request.layout.facecam, top_h),
             ("game", request.layout.gameplay, bottom_h),
         ):
-            parts.append(
+            split_parts.append(
                 f"[{label}_source]crop="
                 f"trunc(iw*{region.width:.8f}/2)*2:trunc(ih*{region.height:.8f}/2)*2:"
                 f"trunc(iw*{region.x:.8f}/2)*2:trunc(ih*{region.y:.8f}/2)*2,"
@@ -146,17 +146,17 @@ def build_video_filtergraph(
                 f"pad={out_w}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x18181b,"
                 f"setsar=1[{label}]"
             )
-        parts.append("[face][game]vstack=inputs=2,format=yuv420p[stacked]")
+        split_parts.append("[face][game]vstack=inputs=2,format=yuv420p[stacked]")
         if request.burn_captions and subtitle_name is not None:
-            parts.append(f"[stacked]ass=filename={subtitle_name}:fontsdir={fonts_name}[vout]")
+            split_parts.append(f"[stacked]ass=filename={subtitle_name}:fontsdir={fonts_name}[vout]")
         else:
-            parts.append("[stacked]null[vout]")
-        return ";".join(parts)
+            split_parts.append("[stacked]null[vout]")
+        return ";".join(split_parts)
     if not request.has_video:
-        chain = "setsar=1,format=yuv420p"
+        audio_chain = "setsar=1,format=yuv420p"
         if request.burn_captions and subtitle_name is not None:
-            chain += f",ass=filename={subtitle_name}:fontsdir={fonts_name}"
-        return f"[1:v]{chain}[vout]"
+            audio_chain += f",ass=filename={subtitle_name}:fontsdir={fonts_name}"
+        return f"[1:v]{audio_chain}[vout]"
     segments = request.crop_path.segments
     if not segments:
         raise ExportError("The crop path has no segments.")

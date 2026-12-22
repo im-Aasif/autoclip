@@ -181,6 +181,7 @@ class TestAssGeneration:
         groups = captions.group_words(
             captions.clean_display_words(words),
             max_words=style.max_words,
+            two_lines=True,
             max_width_px=1080 * style.max_line_width_ratio,
             font_size_px=1920 * style.size_ratio * max(1.0, style.scale_percent / 100),
             all_caps=style.all_caps,
@@ -189,6 +190,12 @@ class TestAssGeneration:
         subs = captions.build_ass(words, style, width=1080, height=1920)
 
         assert len(subs.events) == len(groups)
+
+    def test_long_caption_wraps_consistently_across_highlights(self) -> None:
+        words = evenly_spaced(["first", "word", "next", "word"])
+        subs = captions.build_ass(words, captions.get_style("bold_pop"), width=1080, height=1920)
+        assert len(subs.events) == 4
+        assert all(event.plaintext == "FIRST WORD\nNEXT WORD" for event in subs.events)
 
     def test_bold_pop_active_word_scale_is_stable(self) -> None:
         assert captions.get_style("bold_pop").scale_percent == 112
@@ -285,7 +292,12 @@ class TestDisplayCleanup:
     def test_caption_text_cannot_inject_ass_tags(self, style_key):
         words = evenly_spaced([r"{\p1}", r"literal\Ntext", "braces{}"])
         subs = captions.build_ass(
-            words, captions.get_style(style_key), width=1080, height=1920, cleanup=False
+            # Keep the group on one line so any break would be injected.
+            words,
+            captions.get_style(style_key),
+            width=3840,
+            height=1920,
+            cleanup=False,
         )
         assert subs.events
         assert any(r"\{" in event.text for event in subs.events)

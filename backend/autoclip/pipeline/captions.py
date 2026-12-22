@@ -193,6 +193,12 @@ def get_style(key: str) -> CaptionStyle:
 @dataclass
 class CaptionGroup:
     words: list[Word] = field(default_factory=list)
+    line_break: int | None = None
+
+    def render(self, parts: list[str]) -> str:
+        if self.line_break is None:
+            return " ".join(parts)
+        return " ".join(parts[: self.line_break]) + r"\N" + " ".join(parts[self.line_break :])
 
     @property
     def start(self) -> float:
@@ -215,6 +221,7 @@ def group_words(
     max_width_px: float | None = None,
     font_size_px: float = 0.0,
     all_caps: bool = False,
+    two_lines: bool = False,
 ) -> list[CaptionGroup]:
     """Split words into caption-sized groups.
 
@@ -225,29 +232,40 @@ def group_words(
     groups: list[CaptionGroup] = []
     current: list[Word] = []
 
+    def measure(line: list[Word]) -> float:
+        return _estimated_text_width(line, font_size_px=font_size_px, all_caps=all_caps)
+
+    def layout(line: list[Word]) -> int | None:
+        if max_width_px is None or measure(line) <= max_width_px or len(line) == 1:
+            return None
+        if not two_lines:
+            return -1
+        # Minimise the wider line so highlights never move the break.
+        widest, split = min(
+            (max(measure(line[:i]), measure(line[i:])), i) for i in range(1, len(line))
+        )
+        return split if widest <= max_width_px else -1
+
+    def flush() -> None:
+        groups.append(CaptionGroup(words=current, line_break=layout(current)))
+
     for index, word in enumerate(words):
         if current:
             gap = word.start - current[-1].end
-            too_wide = (
-                max_width_px is not None
-                and _estimated_text_width(
-                    [*current, word], font_size_px=font_size_px, all_caps=all_caps
-                )
-                > max_width_px
-            )
+            too_wide = layout([*current, word]) == -1
             if gap > max_gap_s or len(current) >= max_words or too_wide:
-                groups.append(CaptionGroup(words=current))
+                flush()
                 current = []
 
         current.append(word)
 
         is_last = index == len(words) - 1
         if word.ends_clause and not is_last:
-            groups.append(CaptionGroup(words=current))
+            flush()
             current = []
 
     if current:
-        groups.append(CaptionGroup(words=current))
+        flush()
 
     return [g for g in groups if g.words]
 
@@ -334,6 +352,7 @@ def display_groups(words, style, *, width, height, cleanup=True):
     return group_words(
         clean_display_words(words) if cleanup else words,
         max_words=style.max_words,
+        two_lines=True,
         max_width_px=width * style.max_line_width_ratio,
         font_size_px=height * style.size_ratio * max(1.0, style.scale_percent / 100),
         all_caps=style.all_caps,
@@ -426,7 +445,7 @@ def _event(start_s: float, end_s: float, text: str, offset: float) -> pysubs2.SS
 
 
 def _static_event(group: CaptionGroup, style: CaptionStyle, offset: float) -> pysubs2.SSAEvent:
-    text = " ".join(_text_of(w, style) for w in group.words)
+    text = group.render([_text_of(w, style) for w in group.words])
     return _event(group.start, group.end, text, offset)
 
 
@@ -447,7 +466,7 @@ def _karaoke_event(group: CaptionGroup, style: CaptionStyle, offset: float) -> p
                 duration_cs += round(gap * 100)
         parts.append(f"{{\\kf{duration_cs}}}{_text_of(word, style)}")
 
-    return _event(group.start, group.end, " ".join(parts), offset)
+    return _event(group.start, group.end, group.render(parts), offset)
 
 
 def _per_word_events(
@@ -475,7 +494,7 @@ def _per_word_events(
         # out early when a word's measured end precedes the next word's start.
         end = word.end if active + 1 < len(group.words) else group.end
         next_start = group.words[active + 1].start if active + 1 < len(group.words) else end
-        events.append(_event(word.start, max(end, next_start), " ".join(rendered), offset))
+        events.append(_event(word.start, max(end, next_start), group.render(rendered), offset))
 
     return events
 

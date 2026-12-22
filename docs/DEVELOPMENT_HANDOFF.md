@@ -1,6 +1,12 @@
 # AutoClip development handoff
 
-Start here, then read [benchmark evidence](HIGHLIGHT_BENCHMARK.md) and [architecture](ARCHITECTURE.md). Baseline: `a540e7d` (Phase 1.5). Update this file after each milestone with the new commit, evidence and next decisions. Check `git status --short` first. The existing `.gitignore` edit belongs to the user. Leave it and local media alone. Do not commit credentials, demo videos, transcripts, or generated reports.
+Start here, then read [benchmark evidence](HIGHLIGHT_BENCHMARK.md) and [architecture](ARCHITECTURE.md). Merged baseline: `e5412ee` (PR #13). Update this file after each milestone with the new commit, evidence and next decisions. Check `git status --short` first. The existing `.gitignore` edit belongs to the user. Leave it and local media alone. Do not commit credentials, demo videos, transcripts, or generated reports.
+
+## Current status — local housekeeping
+
+The maintainer validated the experimental changes on new demo videos before committing the selected improvements, and visually confirmed the caption spacing and two-line wrapping fix. No repeat demo review is pending. The historical notes below describe checks at each milestone; a formal blinded study is distinct from this manual validation.
+
+Local checks: Ruff lint and formatting clean (108 files), mypy clean (62 backend files), pytest 511 passed / 26 skipped, Vue production build successful, Chromium 48 passed. Docker was unavailable and hosted CI has not verified these local changes.
 
 ## Product direction and current state
 
@@ -18,7 +24,7 @@ Read [the matched results and reproduction steps](HIGHLIGHT_BENCHMARK.md#magnitu
 - Liquid LFM3 1.7B completed all nine matched windows. A tiny JSON request via the existing `OpenAIProvider` also succeeded. Liquid generated more alternatives and duplicates, but took longer. Keep Ollama Qwen 2B as the baseline pending blinded playback and repeated runs.
 - Qwen3.5 4B Heretic could not load (VRAM); no results for that model. Context restored to Automatic. Only retry with sufficient headroom. Check `magnitude status`, `magnitude models list`, `magnitude hardware`, then load one local model at a time and wait for Ready. Do not close applications, adjust global memory limits or reuse cloud credentials.
 - Integration is distinct from benchmarking: production `highlights.detect` still uses hosted-size windows and concurrency for OpenAI-compatible jobs. Before adding a local route, test explicit loopback handling, serial requests, schema compatibility and production-sized jobs. Keep cloud defaults unchanged. Do not treat the JSON smoke test as evidence of end-to-end app performance.
-- Next product milestone is Phase 2 below. Further experiments: repeat cold/warm runs separately, compare full passes with identical settings, and blind-review opening, payoff and trim effort. Different checkpoints compare setups, not engine performance in isolation.
+- Vue migration and the approved Projects / Review design pass are complete. Phase 2B is committed as `34fa3a7` and Phase 3 export recovery as `56bb706`. Phase 4A controls and Phase 4B evaluation tools merged in PR #13; see current status above. Further experiments: repeat cold/warm runs separately, compare full passes with identical settings, and blind-review opening, payoff and trim effort. Different checkpoints compare setups, not engine performance in isolation.
 
 ## Local baseline and limitations
 
@@ -26,13 +32,33 @@ Read [the matched results and reproduction steps](HIGHLIGHT_BENCHMARK.md#magnitu
 - Local inputs: `demo-videos/{Gameplay_Demo.mp4,PodcastClip_Demo.mp4,InfoVideo_Demo.webm}`. Frozen transcripts: `comparison-results/holdout/{Gameplay,PodcastClip}/transcript.json` (local only) and tracked `tests/fixtures/jwst_editorial.json`. The full NASA transcription matched the fixture; it is not independent evidence. For gaming use the same local `audio.wav` and `thumbs/` alongside the transcript. Recreate missing artifacts with Whisper small and the existing preparation pipeline.
 - Gaming coverage improved from 63.74% to 90.88% at unchanged limits, but 198 trailing words remained uncovered. Media cues rank spoken proposals, not silent action. Podcast still sometimes omits a named answer; JWST still has a weak mid-thought opening. These recordings informed tuning. Seek new holdouts before generalizing. See the benchmark doc for exact results and limitations.
 
-## Remaining development, in order
+## Milestone history
 
-### Phase 2 — Review (in progress)
+### Phase UI — Vue migration and Projects / Review design pass complete
+
+**`bc58ecf`** ported playback, quick review, keyboard and pointer trim, caption and layout drafts, campaign checks, export retry, history and assisted publishing. **`891a931`** promoted Vue into [frontend/](../frontend/README.md), replacing React. The existing CI, Docker and packaging commands now build Vue. The temporary `frontend-vue/` path is retired. Start the API on 8000 and use `cd frontend && npm ci && npm run dev` (5174), or `npm run build` for packaged static. Earlier milestones: `b8ce0de`, `dbfab3d`, `10e6028`, `a9ccd77`, `72e769d`.
+
+Evidence: 23 React reference tests before retirement; Vue production build and 37 Playwright tests passed, including the ported scenarios. 63 API and 28 FFmpeg render tests passed in separate runs. `uv run --no-sync python frontend/smoke/media.py` passed against the packaged Vue client, isolated FastAPI, Chrome and generated media (off-centre crop, split layout, SRT timing and burned caption presence). No full provider run, pixel-perfect typography comparison, Docker build or remote CI run. Exports still depend on the tab remaining open.
+
+**`a5cb5f3`** applies the approved [workspace preview](workspace-preview.html) to Projects and Review. Search and filters act on recent jobs, thumbnails use the prepared first frame, and the timeline shows word timing rather than simulated audio amplitude. The app shell revalidates on refresh. Build, 38 Chromium tests, 65 API tests and the live media smoke check passed. Next: Phase 2B alternate cuts. Review code now lives in `frontend/src/Review.vue` and `frontend/src/review/`; older React references below are historical.
+
+Original migration plan (historical):
+
+1. **Start with wireframes and design tokens.** Draft Projects and Review at 1024, 1280 and 1440px. In the React mock-video check at 1024px the inspector had only 128px and overflowed; at 1280×800 individual export was ~1,415px down the page. Aim for a compact dark desktop workspace, restrained accent, readable labels and persistent primary actions.
+2. Scaffold a separate Vue 3 + TypeScript (`<script setup>`) client on port 5174. Keep React (`frontend/`, 5173) working as the reference. Reuse Vite, Tailwind 4, the typed API client and FastAPI `/api` proxy. Use Vue Router, feature-scoped composables and shared accessible primitives; consider Reka UI, Lucide Vue, VueUse and Vitest. No Nuxt or global store needed initially. Keep build outputs isolated: existing Vite empties `backend/autoclip/static` on build.
+3. Build Projects (existing jobs), focused New project import with optional advanced settings, progress, grouped Settings and Campaigns. Preserve URLs, campaign feature flags and job snapshots. No backend rewrite.
+4. Review: scrollable ranked list, central video/timeline, collapsible Details / Edit / Captions inspector, persistent keep/reject/export actions. Collapse panels on narrow screens. Move publishing and history out of primary review; keep durable export queues in Phase 3.
+5. Run both clients against isolated test data. Port the 23 Playwright scenarios, preserving keyboard trim, draft guards and recovery, request ownership, SSE/polling reconciliation, settings writes and export retry. Check real video playback, caption timing and crop/split framing against renders. Only after parity switch CI and packaged static build, then retire React.
+
+### Phase 2 — Review complete
 
 **`a287889` — draft safety and quick review.** Items 1–2 implemented in `frontend/src/pages/{Review.tsx,useReview.ts}` and the caption/layout editors. Quick review is opt-in; advanced editing remains the initial view. Save on departure writes captions then layout; if layout fails, captions stay saved and the pending layout can be retried. Refresh uses the native browser warning, not persistent local drafts. The new refresh regression failed before implementation. Afterward `npx tsc --noEmit` and all 23 Playwright tests passed, including delayed saves, failure/retry, navigation, switching and quick decisions. Frontend-only; no backend suite or media parity run.
 
-**Resume at item 3:** persist alternate cuts with the selection revision, add an API and preview/apply flow, and compare browser preview with actual rendered framing and captions. Do not serve mutable diagnostics directly.
+**`34fa3a7` — Phase 2B:** selection commits now atomically save a unique revision and alternate-boundary snapshot in SQLite (migration 7), including the original cut for comparison. `GET /api/clips/{id}/alternatives` lists only that committed snapshot; POST `alternatives/preview` and `alternatives/apply` require its revision, cut ID and expected current bounds. Missing/legacy snapshots stay empty; retries preserve existing selections, edits and exports rather than importing mutable diagnostics.
+
+Review → Details → **Compare cuts** opens a non-destructive comparison dialog, with current/alternate playback, source time ranges, duration differences and transcript text. Save/discard caption or layout drafts before opening. Preview uses the export crop helper under a separate cache identity and the server's caption display groups; applying uses the existing trim reconciliation, retains overlapping caption corrections/removals, style, ratio, layout and historical exports, and resets visual review/exported status. As with manual trim, words outside the applied range are removed; newly included words come from the source transcript. Original boundaries can be restored, but this is not caption-edit version history.
+
+Evidence: production build, **467 backend tests passed / 26 skipped**, **41 Chromium browser tests passed**, and changed Python files passed Ruff. Extended `frontend/smoke/media.{py,mjs}` passed against the packaged Vue client and an isolated live API with generated video: alternate preview leaves the saved clip/export untouched, its blue crop matches the rendered blue crop after apply, caption presence and shifted SRT timing match, and split layout still renders red/blue. API regressions cover snapshot/retry stability, stale revision/bounds, failed/unknown requests, caption preservation and crop-cache isolation. No full provider run, pixel-perfect typography comparison, Docker build or remote CI run. Existing jobs are not backfilled with diagnostics. **Next: Phase 3 durable export queue and recovery.**
 
 Original checklist:
 
@@ -40,24 +66,43 @@ Original checklist:
 2. Unify unsaved changes. `frontend/src/components/SplitLayoutEditor.tsx` owns a local draft reset by layout props or a clip switch; caption-only guards do not protect it. Test switching clips, unrelated responses, navigation, refresh and failed saves. Provide Save / Discard / Cancel; do not overwrite newer edits on a late response.
 3. Separate quick keep/reject review from advanced trim, captions, framing and split-layout controls. Show selection reasons and warnings. Expose alternate cuts through a stable API tied to the selection revision, not raw diagnostic files. Preview alternatives before applying; preserve caption edits and exports. Verify browser preview against rendered framing and captions.
 
-### Phase 3 — Reliable exports and recovery
+### Phase 3 — Reliable exports and recovery (`56bb706`)
 
-- Replace browser-owned long-running exports with persistent queued jobs, progress, cancellation, retry and reload recovery. Reuse existing job infrastructure. Centralize duplicated export-request construction in `api/clips.py` and `pipeline/runner.py`.
-- Snapshot clip revision, transcript, trim, ratio, style and layout at enqueue. Prevent stale renders marking newer edits exported. `AssistedPublish.tsx` selects historical exports but suggestions use the current clip transcript; generate from the selected snapshot instead. Move publishing out of primary review.
-- Consider server event sequence numbers for `frontend/src/useJobStream.ts` after covering SSE/polling races and terminal recovery with tests.
+- Migration 8 adds `export_tasks`, clip edit revisions and export snapshots. POST `/api/clips/{id}/export-tasks` durably enqueues and returns **202**, with an optional idempotency `request_id`. GET `/api/jobs/{id}/export-tasks` and `/api/export-tasks/{id}` expose status, progress and completed download records; POST task `/cancel` and `/retry` control it. Retry reuses the original snapshot, not the current edit. Queue another export for newer changes.
+- Enqueue freezes clip revision/bounds/title, original transcript, effective edited words/removals, style parameters, ratio, layout, source identity, campaign, export settings and reframe configuration. Matching crop paths are copied; missing paths are computed by the worker from frozen inputs under a task-specific cache. Source changes fail explicitly. `pipeline/export.py:make_request` is shared by the pipeline, legacy synchronous endpoint and durable worker.
+- `jobs/exports.py` runs in the app lifespan, shares the existing process-wide CPU/GPU resource gate, persists progress, and cooperatively cancels FFmpeg. Startup requeues interrupted requests, except persisted cancellations. Graceful shutdown joins the render and leaves work queued for restart. Completed-file fingerprints allow recovery after a file is durable but before its DB record is published. Publication and task completion are one transaction; only a matching clip revision is marked exported. Newer edits remain reviewable and retain the historical result.
+- Review enqueues kept clips concurrently, then unlocks editing while the server renders. The inspector polls the job's persistent queue, restores it on reload/navigation, supports cancel/retry and stable-key retries after uncertain enqueue responses, and merges results without replacing caption/layout drafts. Historical publishing remains in the history dialog; suggestions now use `/api/exports/{id}/post-suggestion` and that export's saved title/transcript/campaign. Older exports without a snapshot cannot generate suggestions; their downloads and manual publishing drafts still work.
+- Compatibility: POST `/api/clips/{id}/export` remains synchronous for existing API clients; the Vue client no longer uses it. Pipeline/CLI exports remain part of their resumable processing job and now also save snapshots. One local server process is supported. `AUTOCLIP_NO_WORKER=1` disables both workers; enqueues remain durable but will not run until a worker-enabled startup. Polling is used for export recovery; no SSE sequence-number changes.
 
-### Phase 4 — User control and further quality work
+Verification: production build and **44 Chromium browser tests passed**. The extended live generated-media smoke check passed with the export worker enabled: enqueue returns 202, the first export survives a Review reload, off-centre/alternate/split framing matches renders, and burned caption presence and shifted SRT timing remain correct. Backend queue regressions cover immutable/idempotent enqueue, stale-completion safety, failures and frozen retries, queued/running cancellation, cooperative shutdown/restart, interrupted-file reuse, source changes, crop-cache parity and export-based publishing. Full backend suite: **477 passed, 26 skipped**; changed Python files passed Ruff and `git diff --check` is clean. No provider benchmark, pixel-perfect typography comparison, multi-process worker support, Docker build or remote CI run.
 
-Regenerate a new selection from cached transcription without overwriting existing work; support transcript-selected clips and reusable custom styles. Evaluate forward opening repair, named-answer completion, short gaming reactions and visual-only discovery against reviewed holdouts. Keep hard limits and explicit campaign overrides authoritative.
+**Next: Phase 4 user control and independent quality holdouts.** SSE sequence numbers remain optional follow-up after the existing delivery tests.
+
+### Phase 4A — User control (merged in PR #13)
+
+- Migration 9 adds regenerated-job lineage and frozen input identities, idempotency keys for regeneration/manual creation, manual clip origin and immutable saved caption styles. **Review → Regenerate selection** creates a separate child job using a verified copy of the original cached transcript and prepared inputs. Copies are independent, not hardlinks. The original selection, caption/layout edits, alternate cuts and exports are untouched. Saved settings/provider models and campaign guidance are inherited; only explicit profile/provider/duration/count overrides are changed. Regenerated jobs reuse transcription, compute new suggestions/framing and stop for review without automatic exports. Missing/changed transcript provenance or source media is rejected, never silently retranscribed.
+- **Create from transcript** is available even when detection produced no clips. A paginated original transcript exposes stable inclusive word IDs and a content revision. Preview shows the exact words/source range, then creation appends a candidate without replacing any clip. Creation enforces the job's saved hard duration limits, source bounds and transcript revision; retries with the same request ID are idempotent and concurrent inserts get unique ranks. Manual clips are labeled rather than assigned a model score. Their Review crop is generated on demand so preview does not permanently use a misleading centre crop. Campaign visual-review requirements remain in effect.
+- **Captions → Create reusable caption style** saves a new immutable style, available in any project. Controls are bounded to bundled fonts, size, colours, outline, grouping, capitalization and bottom margin; font paths and ASS commands are not accepted. Existing styles and queued/exported snapshots are never modified. The editor guards drafts on close, navigation and refresh; saved styles must be explicitly selected to apply. Transcript/regeneration dialogs also block navigation/refresh while open, and existing caption/layout drafts block opening selection tools.
+- APIs: GET `/api/jobs/{id}/transcript?offset=&limit=`, POST job `/transcript-clips/preview`, `/transcript-clips`, `/regenerate`, and POST `/api/caption-styles`. Mutation IDs protect uncertain retries. Parent lineage is returned on jobs and visible in Projects/Review. Regeneration requires verified cache provenance; older or manually modified caches are not guessed valid. Prepared audio/thumbnails are copied and may consume extra disk space.
+
+Verification: production build, **498 backend tests passed / 26 skipped**, **48 Chromium browser tests passed**, and changed Python files passed Ruff. Extended live generated-media smoke check passed: manual transcript creation leaves the reviewed clip/export history unchanged; a saved custom style renders successfully on the new clip; previous crop/alternate/split/subtitle/reload checks still pass. Regeneration is covered with isolated cached artifacts and a stub detector, including no retranscription or automatic exports; no full provider-backed regeneration or independent quality comparison was run. No Docker build, remote CI run or pixel-perfect typography validation.
+
+### Phase 4B — Evaluation tooling and demo review complete
+
+[Holdout review protocol](HOLDOUT_REVIEW.md) and `python -m autoclip.holdout` freeze source identity, a full comparison plan and human references, generate randomized playback sheets with a separate private mapping, and score completed reviews by run. Seven synthetic contract tests passed; the Phase 4A live smoke check also passed again with on-demand manual crop generation. No independent media was available for a real comparison. Do not infer editorial gains from these tests.
+
+`--trial-transcript` now runs the four offline challengers in `backend/autoclip/editorial_trials.py` against identical frozen baseline picks. The combined evaluation, holdout and challenger suites passed (18 tests). Development replay on the existing Gaming, Podcast and Educational `qwen3.5:2b` full profile reports (15–35 s, cap 3) found no forward opening or named-answer changes. Short reactions were ineligible under that minimum. The gaming visual probe replaced 876.66–902.11 s with 1244–1259 s; a 1 fps frame sheet showed a lava-platform sequence with an on-screen fall notification. A separate exploratory cue-only probe with a 5 s minimum and no baseline picks found a spoken reaction at 15.45–22.45 s. This is not a matched comparison. No independent ratings or production changes. See the protocol for the single-run paired workflow.
+
+Optional further research: for a formal blinded comparison, freeze transcripts, settings and human reference cuts before tuning. Keep hard limits and explicit campaign overrides authoritative.
 
 ## Verification
 
-At `a540e7d`: 455 backend tests passed, 26 skipped; 19 Playwright tests passed; TypeScript passed. Changed Python files passed Ruff. Repo-wide checks were not clean: existing Ruff findings in `tests/test_campaign_feature_flag.py` and mypy errors in eight files. Do not conflate skipped live tests with model benchmarks.
+Historical baseline: At `a540e7d`: 455 backend tests passed, 26 skipped; 19 Playwright tests passed; TypeScript passed. Changed Python files passed Ruff. Repo-wide checks were not clean: existing Ruff findings in `tests/test_campaign_feature_flag.py` and mypy errors in eight files. Do not conflate skipped live tests with model benchmarks.
 
 ```sh
 uv run --no-sync python -m pytest -q
 uv run --no-sync python -m pytest -q tests/test_highlight_profiles.py tests/test_highlights.py tests/test_evaluation.py tests/test_cache_provenance.py
 cd frontend
-npx tsc --noEmit
-npx playwright test
+npm run build
+npm run test:browser
 ```

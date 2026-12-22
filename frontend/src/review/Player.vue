@@ -152,7 +152,10 @@ defineExpose({ seek, toggle, pause: () => video.value?.pause() })
         <div v-if="style && active" class="caption" :style="{ bottom: `${style.marginRatio * 100}%`, fontSize: `${style.sizeRatio * 100}cqh`,
           fontFamily: style.font, textTransform: style.allCaps ? 'uppercase' : 'none', background: style.boxed ? '#000c' : undefined,
           textShadow: `0 0 ${style.outlineWidth}px ${style.outline}` }">
-          <span v-for="(word, i) in active" :key="i" :style="{ color: style.accent && time >= word.start && time <= word.end ? style.accent : style.primary }">{{ word.text }} </span>
+          <template v-for="(word, i) in active" :key="i">
+            <br v-if="word.break_before" /><template v-else-if="i">{{ ' ' }}</template>
+            <span :style="{ color: style.accent && time >= word.start && time <= word.end ? style.accent : style.primary }">{{ word.text.trim() }}</span>
+          </template>
         </div>
       </button>
     </div>
@@ -175,5 +178,7 @@ defineExpose({ seek, toggle, pause: () => video.value?.pause() })
 .screen { box-shadow: 0 10px 34px #0008; overflow: hidden; border-radius: 6px; container-type: size; position: relative; background: black; padding: 0; border: 0; }
 canvas { width: 100%; height: 100%; }
 .caption { position: absolute; inset-inline: 5%; font-weight: 600; line-height: 1.15; }
+.caption { text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.caption { word-spacing: 0.1em; }
 input { width: 72px; }
 </style>

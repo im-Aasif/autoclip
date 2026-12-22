@@ -155,9 +155,9 @@ class Clip:
     status: ClipStatus = "candidate"
     user_trimmed: bool = False
     revision: int = 0
-    origin: str = "auto"
+    origin: Literal["auto", "manual"] = "auto"
     visual_review_required: bool = False
-    visual_review_status: str = "pending"
+    visual_review_status: Literal["pending", "reviewed", "issue_found"] = "pending"
     created_at: str = field(default_factory=utcnow)
 
     @property
